@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.16)
+project(lprcore C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+add_library(lprcore SHARED src/lpr_core.c src/lpr_classes.c)
+target_include_directories(lprcore PUBLIC include)
+target_compile_definitions(lprcore PRIVATE LPR_BUILD_DLL)
+if(MSVC)
+  # 소스가 UTF-8 (한글 클래스 문자열)
+  target_compile_options(lprcore PRIVATE /utf-8 /O2 /W3)
+else()
+  target_compile_options(lprcore PRIVATE -O2 -Wall -Wextra)
+  target_link_libraries(lprcore PRIVATE m)
+endif()

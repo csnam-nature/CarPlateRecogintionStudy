@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Lpr.Pc</RootNamespace>
+    <Description>차량번호판 인식 PC CPU 모듈 (lpr-core + ONNX Runtime)</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- MIT 라이선스 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
+  </ItemGroup>
+
+</Project>

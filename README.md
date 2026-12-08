@@ -1,3 +1,75 @@
-# CarPlateRecogintionStudy
+# 차량번호판 인식 모듈 3종 비교 (PC CPU / ESP32-CAM / ESP32-S3)
 
-차량번호판 인식 모듈 3종 비교 (PC CPU / ESP32-CAM / ESP32-S3)
+640×480 컬러 이미지에서 한국 차량번호판(일반·전기차)을 찾아 번호를 추출한다.
+외부 서버나 API 없이 각 시스템 내부에서 모두 처리하며, 같은 알고리즘을 세 플랫폼에 올려 성능을 비교한다.
+
+- 계획서: Claude 프로젝트의 "차량번호판 인식 모듈 3종 비교 개발 계획서 v2"
+- 현재 단계: **1단계 PC 기준선 (방식 A: 고전 영상처리 + 소형 CNN 글자 분류)**
+
+## 구조
+
+| 폴더 | 내용 |
+|---|---|
+| `core/` | **lpr-core** 공통 C 코드 (C99, 외부 의존성 없음). PC·ESP32 공용 |
+| `pc/Lpr.Pc/` | PC CPU 모듈 (.NET 8 라이브러리, lpr-core DLL + ONNX Runtime) |
+| `pc/Lpr.Pc.Cli/` | JPEG 폴더 일괄 인식·성능 측정 콘솔 (`lpr-bench`) |
+| `app/LprApp/` | C# WinForms 앱 (영상 표출, 번호·처리시간 표시, CSV 저장) |
+| `training/` | 합성 데이터 생성, 글자 분류기 학습·내보내기, 검증 스크립트 (Python) |
+| `models/` | 학습된 글자 분류기 (`char_cnn.onnx`, `char_cnn_int8.tflite`) |
+| `dataset/samples/` | 동작 확인용 합성 번호판 사진 40장 (파일명 = 정답) |
+| `esp32cam/`, `esp32s3/` | 3단계에서 구현 |
+
+## 인식 흐름 (lpr-core)
+
+1. 전처리: 컬러 → 흑백, 1/2 축소
+2. 번호판 후보 검출: 세로 에지(Sobel) → 이진화 → 모폴로지 닫기(두 가지 크기) → 연결요소 → 비율·채움률 필터
+3. 번호판 정규화: 기울기(±12°) 추정·보정, 높이 64px로 정규화
+4. 글자 분할: 지역 평균 이진화 → 글자 띠 찾기 → 세로 투영 → 한글 자모 병합
+5. 글자 분류: 32×32 글자 이미지를 플랫폼별 엔진으로 분류 (콜백)
+   - PC: ONNX Runtime / ESP32-CAM: TFLite Micro / ESP32-S3: ESP-DL (3단계)
+6. 형식 해석: `12가3456`(7자), `123가4567`(8자). 분할 가설(그대로/합치기/가장자리 제거) 중 신뢰도 최고 선택
+7. 전기차 판별: 번호판 바탕색이 파란색 계열이면 전기차
+
+모든 단계의 처리시간(마이크로초)을 결과에 담아 플랫폼 간 비교에 쓴다.
+
+## Windows에서 빌드·실행
+
+필요: Visual Studio 2022 (".NET 데스크톱 개발" + "C++를 사용한 데스크톱 개발" 워크로드), .NET 8 SDK
+
+```bat
+build_native.bat            :: core\build\Release\lprcore.dll 생성
+dotnet build LprStudy.sln -c Release
+app\LprApp\bin\Release\net8.0-windows\LprApp.exe
+```
+
+- 앱에서 **입력**을 `JPEG 폴더` 또는 `PC 카메라`로 고르고 **시작**
+- 파일명에 번호가 있으면(예: `0001_123가4567.jpg`) 정답과 자동 비교
+- 콘솔 측정: `dotnet pc\Lpr.Pc.Cli\bin\Release\net8.0\lpr-bench.dll <폴더> [모델] [결과.csv]`
+
+## 학습 (Python)
+
+```bash
+pip install -r training/requirements.txt
+./build_native.sh                                   # Linux: core/build/liblprcore.so
+cd training
+python gen_classes_c.py                             # core/classes.txt 수정 시
+python build_char_dataset.py --scenes 8000 --out ../dataset/chars.npz
+python train_char_cnn.py --data ../dataset/chars.npz
+python gen_plates.py --out ../dataset/synth_test --count 300 --seed 7
+python evaluate.py --images ../dataset/synth_test --model ../models/char_cnn.onnx
+```
+
+AI Hub 데이터를 받으면 `build_char_dataset.py --real <폴더>`로 실제 사진의 글자를 추가해 재학습한다
+(`labels.csv`(file,plate) 또는 파일명에 번호 포함).
+
+## 현재 한계 (1단계)
+
+- 글자 분류기는 **나눔 글꼴로 만든 합성 데이터**로만 학습했다. 실제 번호판 서체·촬영 환경에서는 정확도가
+  떨어질 수 있으며 AI Hub 데이터로 재학습이 필요하다.
+- 2줄 번호판(구형·영업용 지역명 포함)과 영문 표기는 아직 지원하지 않는다 (2단계 LPRNet에서 처리 예정).
+
+## 라이선스 정책
+
+상용화를 전제로 MIT / Apache 2.0 / BSD 계열만 사용한다 (ONNX Runtime MIT, OpenCvSharp Apache 2.0,
+TensorFlow Apache 2.0). AGPL(Ultralytics YOLO, esp-detection)은 사용하지 않는다.
+나눔 글꼴(OFL)은 학습 데이터 생성에만 쓰고 제품에 포함하지 않는다.
