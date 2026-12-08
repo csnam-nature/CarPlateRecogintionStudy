@@ -111,7 +111,12 @@ public sealed class PcRecognizer : IRecognizer
 
     public PcRecognizer(RecognitionMethod method, bool nnDetector = false)
     {
-        string model = method == RecognitionMethod.Sequence ? "lprnet.onnx" : "char_cnn.onnx";
+        string model = method switch
+        {
+            RecognitionMethod.Sequence => "lprnet.onnx",
+            RecognitionMethod.HogSvm => "char_hog_svm.bin",
+            _ => "char_cnn.onnx",
+        };
         string? det = null;
         if (nnDetector)
             det = FindDetector() ?? throw new FileNotFoundException(
@@ -120,7 +125,12 @@ public sealed class PcRecognizer : IRecognizer
     }
 
     public string Name => $"{LprEngine.ModuleName} (lpr-core {LprEngine.CoreVersion}, " +
-                          (_engine.Method == RecognitionMethod.Sequence ? "방식 B: LPRNet" : "방식 A: 분할+CNN") +
+                          (_engine.Method switch
+                          {
+                              RecognitionMethod.Sequence => "방식 B: LPRNet",
+                              RecognitionMethod.HogSvm => "방식 C: HOG+SVM",
+                              _ => "방식 A: 분할+CNN",
+                          }) +
                           (_engine.UsesNnDetector ? $", NN 검출 {_engine.DetectorInput})" : ", 고전 CV 검출)");
     public int MaxWidth => _engine.MaxWidth;
     public int MaxHeight => _engine.MaxHeight;

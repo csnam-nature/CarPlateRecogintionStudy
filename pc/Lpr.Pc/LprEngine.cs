@@ -12,6 +12,8 @@ public enum RecognitionMethod
     Segment = 0,
     /// <summary>방식 B: LPRNet, 번호판 통째로 인식 (models/lprnet.onnx)</summary>
     Sequence = 1,
+    /// <summary>방식 C: 글자 분할 + HOG 특징 + 선형 SVM, 딥러닝 없음 (models/char_hog_svm.bin)</summary>
+    HogSvm = 2,
 }
 
 /// <summary>인식 결과</summary>
@@ -43,6 +45,7 @@ public sealed unsafe class LprEngine : IDisposable
     private readonly NativeMethods.SeqFn _seqFn;
     private readonly NativeMethods.NowUsFn _nowFn;
     private readonly OnnxPlateDetector? _detector;
+    private IntPtr _hog;
     private byte[] _cropBuf = Array.Empty<byte>();
     private IntPtr _ctx;
 
@@ -63,12 +66,19 @@ public sealed unsafe class LprEngine : IDisposable
         Method = method;
         if (detectorPath != null) _detector = new OnnxPlateDetector(detectorPath, maxWidth, maxHeight);
         if (method == RecognitionMethod.Segment) _classifier = new OnnxCharClassifier(modelPath);
-        else _seq = new OnnxSeqRecognizer(modelPath);
+        else if (method == RecognitionMethod.Sequence) _seq = new OnnxSeqRecognizer(modelPath);
+        else
+        {
+            var bytes = File.ReadAllBytes(modelPath); // 한글 경로 대응: C#에서 읽어 메모리로 전달
+            _hog = NativeMethods.lpr_hog_load_mem(bytes, (UIntPtr)bytes.Length);
+            if (_hog == IntPtr.Zero) throw new InvalidOperationException($"HOG+SVM 모델 형식 오류: {modelPath}");
+        }
 
         _classifyFn = (user, chars, n, probs, nc) =>
         {
             try
             {
+                if (_hog != IntPtr.Zero) return NativeMethods.lpr_hog_classify(_hog, chars, n, probs, nc);
                 _classifier!.Classify(chars, n, probs, nc);
                 return 0;
             }
@@ -87,7 +97,7 @@ public sealed unsafe class LprEngine : IDisposable
         NativeMethods.lpr_default_config(out var cfg);
         cfg.MaxWidth = maxWidth;
         cfg.MaxHeight = maxHeight;
-        cfg.Method = (int)method;
+        cfg.Method = method == RecognitionMethod.Sequence ? 1 : 0; // 방식 C는 core에서 방식 A 경로(분할) 사용
         cfg.Classify = Marshal.GetFunctionPointerForDelegate(_classifyFn);
         cfg.Seq = Marshal.GetFunctionPointerForDelegate(_seqFn);
         cfg.NowUs = Marshal.GetFunctionPointerForDelegate(_nowFn);
@@ -99,12 +109,14 @@ public sealed unsafe class LprEngine : IDisposable
         int nc = NativeMethods.lpr_num_classes();
         if (_classifier != null && _classifier.NumClasses != nc)
             throw new InvalidOperationException($"모델 클래스 수({_classifier.NumClasses})와 lpr-core 클래스 수({nc})가 다릅니다");
+        if (_hog != IntPtr.Zero && NativeMethods.lpr_hog_num_classes(_hog) != nc)
+            throw new InvalidOperationException($"HOG 모델 클래스 수({NativeMethods.lpr_hog_num_classes(_hog)})와 lpr-core 클래스 수({nc})가 다릅니다");
         if (_seq != null && _seq.NumClassesWithBlank != nc + 1)
             throw new InvalidOperationException($"LPRNet 출력 크기({_seq.NumClassesWithBlank})가 클래스 수+1({nc + 1})과 다릅니다");
     }
 
     /// <summary>이 C# 모듈이 맞춰진 lpr-core 버전 (core/include/lpr_core.h 의 LPR_VERSION)</summary>
-    public const string ExpectedCoreVersion = "0.2.1";
+    public const string ExpectedCoreVersion = "0.3.0";
 
     public RecognitionMethod Method { get; }
 
@@ -235,6 +247,11 @@ public sealed unsafe class LprEngine : IDisposable
         _classifier?.Dispose();
         _seq?.Dispose();
         _detector?.Dispose();
+        if (_hog != IntPtr.Zero)
+        {
+            NativeMethods.lpr_hog_free(_hog);
+            _hog = IntPtr.Zero;
+        }
         GC.KeepAlive(_classifyFn);
         GC.KeepAlive(_seqFn);
         GC.KeepAlive(_nowFn);

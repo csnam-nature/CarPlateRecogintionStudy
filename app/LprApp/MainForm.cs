@@ -14,7 +14,7 @@ public sealed class MainForm : Form
 
     // 상단 도구
     private readonly ComboBox _inputCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
-    private readonly ComboBox _methodCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+    private readonly ComboBox _methodCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
     private readonly ComboBox _detCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly NumericUpDown _camIndex = new() { Minimum = 0, Maximum = 9, Width = 45 };
     private readonly TextBox _folderBox = new() { Width = 260 };
@@ -66,7 +66,7 @@ public sealed class MainForm : Form
         _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라" });
         _inputCombo.SelectedIndex = 0;
         _inputCombo.SelectedIndexChanged += (_, _) => UpdateInputUi();
-        _methodCombo.Items.AddRange(new object[] { "A: 분할+CNN", "B: LPRNet" });
+        _methodCombo.Items.AddRange(new object[] { "A: 분할+CNN", "B: LPRNet", "C: HOG+SVM (비딥러닝)" });
         _methodCombo.SelectedIndex = File.Exists(Path.Combine(AppContext.BaseDirectory, "models", "lprnet.onnx")) ? 1 : 0;
         _methodCombo.SelectedIndexChanged += (_, _) => { _recognizer?.Dispose(); _recognizer = null; };
         _detCombo.Items.AddRange(new object[] { "고전 CV", "NN (kr-plate)" });
@@ -234,7 +234,7 @@ public sealed class MainForm : Form
     private IRecognizer GetRecognizer()
     {
         if (_recognizer != null) return _recognizer;
-        var method = _methodCombo.SelectedIndex == 1 ? RecognitionMethod.Sequence : RecognitionMethod.Segment;
+        var method = (RecognitionMethod)_methodCombo.SelectedIndex;
         _recognizer = new PcRecognizer(method, _detCombo.SelectedIndex == 1);
         return _recognizer;
     }

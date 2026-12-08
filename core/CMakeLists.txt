@@ -4,7 +4,7 @@ project(lprcore C)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-add_library(lprcore SHARED src/lpr_core.c src/lpr_classes.c)
+add_library(lprcore SHARED src/lpr_core.c src/lpr_classes.c src/lpr_hog.c)
 target_include_directories(lprcore PUBLIC include)
 target_compile_definitions(lprcore PRIVATE LPR_BUILD_DLL)
 if(MSVC)

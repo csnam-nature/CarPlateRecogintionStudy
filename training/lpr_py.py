@@ -158,6 +158,36 @@ class OnnxClassifier:
         return self.sess.run(None, {self.inp: x})[0]
 
 
+class HogClassifier:
+    """방식 C: HOG + 선형 SVM (lpr-core C 구현 그대로 호출)"""
+
+    def __init__(self, path):
+        self.lib = C.CDLL(str(_lib_path()))
+        self.lib.lpr_hog_load_file.restype = C.c_void_p
+        self.lib.lpr_hog_load_file.argtypes = [C.c_char_p]
+        self.lib.lpr_hog_classify.argtypes = [C.c_void_p, C.POINTER(C.c_uint8), C.c_int, C.POINTER(C.c_float), C.c_int]
+        self.lib.lpr_hog_num_classes.argtypes = [C.c_void_p]
+        self.lib.lpr_hog_free.argtypes = [C.c_void_p]
+        self.m = self.lib.lpr_hog_load_file(str(path).encode())
+        if not self.m:
+            raise RuntimeError(f"HOG 모델을 읽을 수 없습니다: {path}")
+        self.nc = self.lib.lpr_hog_num_classes(self.m)
+
+    def __call__(self, chars: np.ndarray) -> np.ndarray:
+        chars = np.ascontiguousarray(chars, np.uint8)
+        out = np.zeros((len(chars), self.nc), np.float32)
+        rc = self.lib.lpr_hog_classify(self.m, chars.ctypes.data_as(C.POINTER(C.c_uint8)), len(chars),
+                                       out.ctypes.data_as(C.POINTER(C.c_float)), self.nc)
+        if rc != 0:
+            raise RuntimeError("lpr_hog_classify 실패")
+        return out
+
+    def __del__(self):
+        if getattr(self, "m", None):
+            self.lib.lpr_hog_free(self.m)
+            self.m = None
+
+
 class OnnxSeq:
     """LPRNet ONNX: 입력 [1,32,128,1] (0~1), 출력 [1,T,C+1] 확률"""
 
