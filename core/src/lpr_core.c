@@ -85,6 +85,11 @@ struct lpr_ctx {
     uint8_t best_chars[LPR_MAX_CHARS * LPR_CHAR_SIZE * LPR_CHAR_SIZE];
     int best_nchars;
     float *probs;
+    /* 방식 B */
+    uint8_t seq_img[LPR_SEQ_H * LPR_SEQ_W];
+    uint8_t best_seq_img[LPR_SEQ_H * LPR_SEQ_W];
+    int has_best_seq;
+    float *seq_probs;
 };
 
 /* ---- 공통 유틸 ------------------------------------------------------- */
@@ -123,7 +128,8 @@ lpr_ctx *lpr_create(const lpr_config *cfg)
 {
     lpr_ctx *c;
     size_t full, half;
-    if (!cfg || !cfg->classify) return NULL;
+    if (!cfg) return NULL;
+    if (cfg->method == LPR_METHOD_SEQUENCE ? !cfg->seq : !cfg->classify) return NULL;
     c = (lpr_ctx *)g_malloc(sizeof(lpr_ctx));
     if (!c) return NULL;
     memset(c, 0, sizeof(*c));
@@ -141,7 +147,8 @@ lpr_ctx *lpr_create(const lpr_config *cfg)
     c->tmp = (uint8_t *)g_malloc(half);
     c->labels = (uint16_t *)g_malloc(half * sizeof(uint16_t));
     c->probs = (float *)g_malloc(sizeof(float) * LPR_MAX_CHARS * lpr_class_count);
-    if (!c->gray || !c->small || !c->edge || !c->bin || !c->tmp || !c->labels || !c->probs) {
+    c->seq_probs = (float *)g_malloc(sizeof(float) * LPR_SEQ_MAX_T * (lpr_class_count + 1));
+    if (!c->gray || !c->small || !c->edge || !c->bin || !c->tmp || !c->labels || !c->probs || !c->seq_probs) {
         lpr_destroy(c);
         return NULL;
     }
@@ -158,7 +165,15 @@ void lpr_destroy(lpr_ctx *c)
     g_free(c->tmp);
     g_free(c->labels);
     g_free(c->probs);
+    g_free(c->seq_probs);
     g_free(c);
+}
+
+int lpr_last_plate(lpr_ctx *c, const uint8_t **plate)
+{
+    if (!c || !c->has_best_seq) return 0;
+    if (plate) *plate = c->best_seq_img;
+    return 1;
 }
 
 int lpr_last_chars(lpr_ctx *c, const uint8_t **chars)
@@ -691,6 +706,95 @@ static float decode_plate(lpr_ctx *c, int n, char *text, size_t text_size)
     return minp < 0.1f ? conf * 0.5f : conf;
 }
 
+/* ---- 방식 B: 시퀀스 인식 ------------------------------------------- */
+
+/* 정규화 번호판에서 글자 영역(+여백)을 잘라 LPR_SEQ_W x LPR_SEQ_H, 글자=어두움으로 */
+static void build_seq_image(lpr_ctx *c, int dark, int have_band, int by0, int by1)
+{
+    int pw = c->plate_w, x, y, x0 = 0, x1 = pw - 1, y0 = 0, y1 = PLATE_H - 1, bh, mn = 255, mx = 0;
+    float sx, sy;
+    if (have_band) {
+        int col_min = 2;
+        bh = by1 - by0 + 1;
+        /* 글자가 있는 가로 범위 */
+        for (x0 = 0; x0 < pw; x0++) {
+            int cnt = 0;
+            for (y = by0; y <= by1; y++) cnt += c->plate_bin[y * PLATE_MAX_W + x0];
+            if (cnt >= col_min && x0 > 0) break;
+        }
+        for (x1 = pw - 1; x1 > x0; x1--) {
+            int cnt = 0;
+            for (y = by0; y <= by1; y++) cnt += c->plate_bin[y * PLATE_MAX_W + x1];
+            if (cnt >= col_min && x1 < pw - 1) break;
+        }
+        y0 = clampi(by0 - bh / 6, 0, PLATE_H - 1);
+        y1 = clampi(by1 + bh / 6, y0 + 1, PLATE_H - 1);
+        x0 = clampi(x0 - bh / 5, 0, pw - 2);
+        x1 = clampi(x1 + bh / 5, x0 + 1, pw - 1);
+    }
+    sx = (float)(x1 - x0 + 1) / LPR_SEQ_W;
+    sy = (float)(y1 - y0 + 1) / LPR_SEQ_H;
+    for (y = 0; y < LPR_SEQ_H; y++)
+        for (x = 0; x < LPR_SEQ_W; x++) {
+            float fx = x0 + (x + 0.5f) * sx - 0.5f, fy = y0 + (y + 0.5f) * sy - 0.5f;
+            int ix = clampi((int)fx, 0, pw - 2), iy = clampi((int)fy, 0, PLATE_H - 2);
+            float ax = fx - ix, ay = fy - iy;
+            const uint8_t *p = c->plate + iy * PLATE_MAX_W + ix;
+            int v;
+            if (ax < 0) ax = 0;
+            if (ay < 0) ay = 0;
+            v = (int)((p[0] * (1 - ax) + p[1] * ax) * (1 - ay) + (p[PLATE_MAX_W] * (1 - ax) + p[PLATE_MAX_W + 1] * ax) * ay + 0.5f);
+            if (!dark) v = 255 - v;
+            c->seq_img[y * LPR_SEQ_W + x] = (uint8_t)v;
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+        }
+    /* 명암 늘이기 */
+    if (mx - mn > 8)
+        for (x = 0; x < LPR_SEQ_W * LPR_SEQ_H; x++)
+            c->seq_img[x] = (uint8_t)((c->seq_img[x] - mn) * 255 / (mx - mn));
+}
+
+/* CTC 탐욕 디코딩 + 형식 검사. 반환: 신뢰도(형식이 틀리면 크게 감점) */
+static float decode_ctc(lpr_ctx *c, int T, char *text, size_t text_size, int *nchars)
+{
+    int nc = lpr_class_count, C = nc + 1, t, k, prev = -1, n = 0, hpos = -1, ok;
+    int idx[LPR_MAX_CHARS * 2];
+    float conf = 0, minp = 1;
+    size_t len = 0;
+    text[0] = 0;
+    for (t = 0; t < T; t++) {
+        const float *p = c->seq_probs + (size_t)t * C;
+        int best = 0;
+        for (k = 1; k < C; k++) if (p[k] > p[best]) best = k;
+        if (best != nc && best != prev) {
+            if (n < LPR_MAX_CHARS * 2) {
+                idx[n++] = best;
+                conf += p[best];
+                if (p[best] < minp) minp = p[best];
+            }
+        }
+        prev = best;
+    }
+    *nchars = n;
+    if (n == 0) return 0;
+    conf /= n;
+    for (k = 0; k < n; k++) {
+        const char *lab = lpr_class_labels[idx[k]];
+        size_t l = strlen(lab);
+        if (len + l + 1 >= text_size) break;
+        memcpy(text + len, lab, l + 1);
+        len += l;
+    }
+    /* 형식: 숫자 2~3 + 한글 1 + 숫자 4 */
+    if (n == 7) hpos = 2;
+    else if (n == 8) hpos = 3;
+    ok = hpos >= 0;
+    for (k = 0; ok && k < n; k++) ok = (k == hpos) ? !lpr_class_is_digit(idx[k]) : lpr_class_is_digit(idx[k]);
+    if (!ok) return conf * 0.3f;
+    return minp < 0.1f ? conf * 0.5f : conf;
+}
+
 static int detect_ev(const lpr_image *img, lpr_rect r)
 {
     /* 번호판 안쪽 밝은 픽셀(바탕)의 평균 색 */
@@ -721,6 +825,7 @@ int lpr_recognize(lpr_ctx *c, const lpr_image *img, lpr_result *res)
     if (w > c->max_w || h > c->max_h || w < 32 || h < 32) return -2;
     memset(res, 0, sizeof(*res));
     c->best_nchars = 0;
+    c->has_best_seq = 0;
 
     t0 = now_us(c);
     to_gray(img, c->gray);
@@ -741,7 +846,7 @@ int lpr_recognize(lpr_ctx *c, const lpr_image *img, lpr_result *res)
 
     for (ci = 0; ci < nc; ci++) {
         lpr_rect r = cands[ci].r;
-        int padx = r.w / 8, pady = r.h / 5, by0, by1, n, i, hyp, med_w;
+        int padx = r.w / 8, pady = r.h / 5, by0 = 0, by1 = PLATE_H - 1, n, i, hyp, med_w, dark;
         seg segs[MAX_SEGS];
         float skew, conf;
         char text[LPR_MAX_TEXT];
@@ -754,8 +859,30 @@ int lpr_recognize(lpr_ctx *c, const lpr_image *img, lpr_result *res)
 
         skew = estimate_skew(c, w, h, r);
         normalize_plate(c, w, h, r, skew);
-        binarize_plate(c);
+        dark = binarize_plate(c);
         DBG("cand %d,%d %dx%d skew=%.3f\n", r.x, r.y, r.w, r.h, skew);
+        if (c->cfg.method == LPR_METHOD_SEQUENCE) {
+            int have_band = find_text_band(c, &by0, &by1), T, nch;
+            build_seq_image(c, dark, have_band, by0, by1);
+            tc = now_us(c);
+            t_seg += tc - ts;
+            T = c->cfg.seq(c->cfg.seq_user, c->seq_img, c->seq_probs, LPR_SEQ_MAX_T, lpr_class_count + 1);
+            if (T <= 0 || T > LPR_SEQ_MAX_T) { t_cls += now_us(c) - tc; continue; }
+            conf = decode_ctc(c, T, text, sizeof(text), &nch);
+            t_cls += now_us(c) - tc;
+            DBG("  seq %s conf=%.3f\n", text, conf);
+            if (conf > best_conf) {
+                best_conf = conf;
+                best_n = nch > 0 ? nch : 1;
+                memcpy(res->text, text, sizeof(text));
+                res->plate = r;
+                res->num_chars = 0;
+                memcpy(c->best_seq_img, c->seq_img, sizeof(c->seq_img));
+                c->has_best_seq = 1;
+            }
+            if (best_conf > 0.9f) break;
+            continue;
+        }
         if (!find_text_band(c, &by0, &by1)) { DBG("  no band\n"); DUMP(c->plate, c->plate_w, PLATE_H, PLATE_MAX_W, 1, "/tmp/nb_plate.pgm"); DUMP(c->plate_bin, c->plate_w, PLATE_H, PLATE_MAX_W, 255, "/tmp/nb_bin.pgm"); t_seg += now_us(c) - ts; continue; }
         n = segment_chars(c, by0, by1, segs, MAX_SEGS, &med_w);
         DBG("  band %d-%d segs=%d\n", by0, by1, n); DUMP(c->plate_bin, c->plate_w, PLATE_H, PLATE_MAX_W, 255, "/tmp/sg_bin.pgm"); for (i = 0; i < n; i++) DBG("   seg %d-%d %d-%d\n", segs[i].x0, segs[i].x1, segs[i].y0, segs[i].y1);

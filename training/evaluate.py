@@ -1,6 +1,7 @@
 """폴더의 JPEG를 lpr-core + ONNX 분류기로 인식해 정확도/처리시간 측정 (PC 모듈과 같은 경로)
 
 사용법: python evaluate.py --images ../dataset/synth_test --model ../models/char_cnn.onnx [--csv out.csv]
+모델 파일명에 lprnet이 있으면 방식 B(LPRNet)로 평가한다.
 정답은 labels.csv(file,plate) 또는 파일명의 번호(예: 0001_123가4567.jpg)에서 읽는다.
 """
 import argparse
@@ -11,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from lpr_py import Lpr, OnnxClassifier
+from lpr_py import Lpr, OnnxClassifier, OnnxSeq
 
 PLATE_RE = re.compile(r"(\d{2,3}[가-힣]\d{4})")
 
@@ -22,7 +23,10 @@ def main():
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--csv", type=Path)
     a = ap.parse_args()
-    lpr = Lpr(OnnxClassifier(a.model))
+    if "lprnet" in a.model.name:
+        lpr = Lpr(seq=OnnxSeq(a.model))
+    else:
+        lpr = Lpr(OnnxClassifier(a.model))
     files = sorted(a.images.glob("*.jpg"))
     rows, n_ok, n_found, ev_ok, ev_n, ts = [], 0, 0, 0, 0, []
     styles, truths = {}, {}

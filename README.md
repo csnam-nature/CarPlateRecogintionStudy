@@ -4,7 +4,7 @@
 외부 서버나 API 없이 각 시스템 내부에서 모두 처리하며, 같은 알고리즘을 세 플랫폼에 올려 성능을 비교한다.
 
 - 계획서: Claude 프로젝트의 "차량번호판 인식 모듈 3종 비교 개발 계획서 v2"
-- 현재 단계: **1단계 PC 기준선 (방식 A: 고전 영상처리 + 소형 CNN 글자 분류)**
+- 현재 단계: **2단계 방식 B (LPRNet, CNN + CTC)** 추가. 앱·콘솔에서 방식 A/B를 골라 비교할 수 있다.
 
 ## 구조
 
@@ -15,7 +15,7 @@
 | `pc/Lpr.Pc.Cli/` | JPEG 폴더 일괄 인식·성능 측정 콘솔 (`lpr-bench`) |
 | `app/LprApp/` | C# WinForms 앱 (영상 표출, 번호·처리시간 표시, CSV 저장) |
 | `training/` | 합성 데이터 생성, 글자 분류기 학습·내보내기, 검증 스크립트 (Python) |
-| `models/` | 학습된 글자 분류기 (`char_cnn.onnx`, `char_cnn_int8.tflite`) |
+| `models/` | 방식 A 글자 분류기 (`char_cnn.onnx`, `char_cnn_int8.tflite`), 방식 B LPRNet (`lprnet.onnx`, `lprnet_int8.tflite`) |
 | `dataset/samples/` | 동작 확인용 합성 번호판 사진 40장 (파일명 = 정답) |
 | `esp32cam/`, `esp32s3/` | 3단계에서 구현 |
 
@@ -29,6 +29,15 @@
    - PC: ONNX Runtime / ESP32-CAM: TFLite Micro / ESP32-S3: ESP-DL (3단계)
 6. 형식 해석: `12가3456`(7자), `123가4567`(8자). 분할 가설(그대로/합치기/가장자리 제거) 중 신뢰도 최고 선택
 7. 전기차 판별: 번호판 바탕색이 파란색 계열이면 전기차
+
+### 방식 B (LPRNet)
+
+4~6단계 대신, 정규화한 번호판에서 글자 영역을 잘라 128×32 흑백(글자=어두움)으로 만들고
+LPRNet(CNN + CTC)이 시간축 32칸 × (50클래스 + blank) 확률을 출력한다. CTC 탐욕 디코딩과 형식 검사는
+lpr-core(C)가 하므로 PC·ESP32에서 같다. 글자 분할이 없어 테두리·볼트·붙은 글자에 강하다.
+
+- 구조: 논문(LPRNet, 2018) 기반 직접 구현, TFLite Micro / ESP-DL 지원 연산만 사용
+- 크기: 약 25만 파라미터 (`--width 0.5` 경량판 약 6.5만, ESP32-CAM용)
 
 모든 단계의 처리시간(마이크로초)을 결과에 담아 플랫폼 간 비교에 쓴다.
 
@@ -57,16 +66,20 @@ python build_char_dataset.py --scenes 8000 --out ../dataset/chars.npz
 python train_char_cnn.py --data ../dataset/chars.npz
 python gen_plates.py --out ../dataset/synth_test --count 300 --seed 7
 python evaluate.py --images ../dataset/synth_test --model ../models/char_cnn.onnx
+# 방식 B (LPRNet)
+python build_seq_dataset.py --scenes 25000 --out ../dataset/seq.npz
+python train_lprnet.py --data ../dataset/seq.npz --epochs 25
+python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx
 ```
 
 AI Hub 데이터를 받으면 `build_char_dataset.py --real <폴더>`로 실제 사진의 글자를 추가해 재학습한다
 (`labels.csv`(file,plate) 또는 파일명에 번호 포함).
 
-## 현재 한계 (1단계)
+## 현재 한계
 
 - 글자 분류기는 **나눔 글꼴로 만든 합성 데이터**로만 학습했다. 실제 번호판 서체·촬영 환경에서는 정확도가
   떨어질 수 있으며 AI Hub 데이터로 재학습이 필요하다.
-- 2줄 번호판(구형·영업용 지역명 포함)과 영문 표기는 아직 지원하지 않는다 (2단계 LPRNet에서 처리 예정).
+- 2줄 번호판(구형·영업용 지역명 포함)과 영문 표기는 아직 지원하지 않는다 (다음 작업).
 
 ## 라이선스 정책
 

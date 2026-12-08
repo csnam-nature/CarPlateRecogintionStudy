@@ -28,12 +28,22 @@ extern "C" {
 #define LPR_API
 #endif
 
-#define LPR_VERSION "0.1.0"
+#define LPR_VERSION "0.2.0"
 
 /* 글자 분류기 입력 크기 (흑백, 0~255, 글자=흰색 255, 배경=검정 0) */
 #define LPR_CHAR_SIZE 32
 #define LPR_MAX_CHARS 10
 #define LPR_MAX_TEXT 48 /* UTF-8 */
+
+/* 방식 B (LPRNet 등 시퀀스 인식기) 입력: 번호판 흑백 128x32, 글자=어두움, 배경=밝음 */
+#define LPR_SEQ_W 128
+#define LPR_SEQ_H 32
+#define LPR_SEQ_MAX_T 64
+
+typedef enum {
+    LPR_METHOD_SEGMENT = 0, /* 방식 A: 글자 분할 + 글자 분류 */
+    LPR_METHOD_SEQUENCE = 1 /* 방식 B: 번호판 통째로 시퀀스 인식 (CTC) */
+} lpr_method;
 
 typedef enum {
     LPR_FMT_GRAY8 = 0,
@@ -63,6 +73,14 @@ typedef struct {
 typedef int (*lpr_classify_fn)(void *user, const uint8_t *chars, int n,
                                float *probs, int num_classes);
 
+/*
+ * 방식 B 시퀀스 인식 콜백.
+ *  plate : LPR_SEQ_H * LPR_SEQ_W 바이트 흑백 번호판
+ *  probs : T * (num_classes + 1) 확률을 채운다. 마지막 열 = CTC blank
+ *  반환  : T (1 ~ max_t), 음수 = 오류
+ */
+typedef int (*lpr_seq_fn)(void *user, const uint8_t *plate, float *probs, int max_t, int num_classes_with_blank);
+
 /* 마이크로초 단위 현재 시각 (플랫폼 제공, NULL이면 시간 측정 안 함) */
 typedef int64_t (*lpr_now_us_fn)(void);
 
@@ -71,9 +89,12 @@ typedef struct {
     int max_height;           /* (기본 480) */
     int max_candidates;       /* 검사할 번호판 후보 수 (기본 6) */
     float min_confidence;     /* 이 값보다 낮으면 found=0 (기본 0.30) */
-    lpr_classify_fn classify; /* 필수 */
+    lpr_classify_fn classify; /* 방식 A에 필수 */
     void *classify_user;
     lpr_now_us_fn now_us;     /* 선택 */
+    int method;               /* lpr_method (기본 A) */
+    lpr_seq_fn seq;           /* 방식 B에 필수 */
+    void *seq_user;
 } lpr_config;
 
 typedef struct {
@@ -109,6 +130,9 @@ LPR_API int lpr_class_is_digit(int idx);
 
 /* 디버그/학습용: 마지막 처리의 글자 이미지 (n*32*32) */
 LPR_API int lpr_last_chars(lpr_ctx *ctx, const uint8_t **chars);
+
+/* 디버그/학습용: 마지막으로 고른 번호판의 방식 B 입력 이미지 (LPR_SEQ_H*LPR_SEQ_W). 없으면 0 */
+LPR_API int lpr_last_plate(lpr_ctx *ctx, const uint8_t **plate);
 
 LPR_API const char *lpr_version(void);
 

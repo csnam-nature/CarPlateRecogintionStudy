@@ -71,23 +71,35 @@ def render_plate(text: str, style: str, font_path: Path, rng: random.Random) -> 
     W = 520
     plate = Image.new("RGB", (W, H), bg)
     d = ImageDraw.Draw(plate)
-    d.rectangle([2, 2, W - 3, H - 3], outline=(30, 30, 30), width=4)
+    d.rectangle([2, 2, W - 3, H - 3], outline=(30, 30, 30), width=rng.randint(2, 6))
+    # 볼트(나사) 구멍
+    if rng.random() < 0.7:
+        for bx in (rng.randint(14, 26), W - rng.randint(14, 26)):
+            r_ = rng.randint(4, 8)
+            by = H // 2 + rng.randint(-8, 8)
+            col = tuple(int(v * rng.uniform(0.5, 0.9)) for v in bg)
+            d.ellipse([bx - r_, by - r_, bx + r_, by + r_], fill=col, outline=(90, 90, 90))
     condense = rng.uniform(0.62, 0.8)
     glyphs = [render_glyph(c, font_path, 92, condense if c in DIGITS else condense * 1.05) for c in text]
     # 글자 높이를 번호판의 약 70%로
     target_h = int(H * rng.uniform(0.66, 0.74))
     glyphs = [g.resize((max(3, int(g.width * target_h / g.height)), target_h), Image.BILINEAR) for g in glyphs]
     gap = int(rng.uniform(0.07, 0.14) * target_h)
-    total = sum(g.width for g in glyphs) + gap * (len(glyphs) - 1)
+    # 한글 뒤 간격 (실제 번호판은 한글과 뒤 숫자 사이가 넓은 경우가 많음)
+    hpos = next(i for i, ch in enumerate(text) if ch not in DIGITS)
+    extra = int(rng.choice([0, 0.25, 0.5]) * target_h)
+    total = sum(g.width for g in glyphs) + gap * (len(glyphs) - 1) + extra
     scale = min(1.0, (W - 50) / total)
     x = (W - total * scale) / 2
     y = (H - target_h * scale) / 2
-    for g in glyphs:
+    for gi, g in enumerate(glyphs):
         gw, gh = max(2, int(g.width * scale)), max(2, int(g.height * scale))
         g2 = g.resize((gw, gh), Image.BILINEAR)
         mask = Image.eval(g2, lambda v: 255 - v)
         plate.paste(Image.new("RGB", (gw, gh), fg), (int(x), int(y)), mask)
         x += gw + gap * scale
+        if gi == hpos:
+            x += extra * scale
     return plate
 
 
@@ -132,9 +144,28 @@ def place_plate(bg: Image.Image, plate: Image.Image, rng: random.Random) -> tupl
     return out, (x, y, pr.width, pr.height)
 
 
-def make_scene(rng: random.Random, fonts: list[Path]):
+def crop_scene(plate: Image.Image, rng: random.Random):
+    """번호판이 대부분을 차지하는 작은 사진 (실제 번호판 크롭 사진과 비슷하게)"""
+    pw = rng.randint(130, 420)
+    ph = int(plate.height * pw / plate.width)
+    mx, my = int(pw * rng.uniform(0.03, 0.2)), int(ph * rng.uniform(0.2, 0.8))
+    bg = random_background(rng, pw + 2 * mx, ph + 2 * my)
+    p = plate.resize((pw, ph), Image.BILINEAR).convert("RGBA").rotate(rng.uniform(-4, 4), resample=Image.BILINEAR, expand=True)
+    x, y = (bg.width - p.width) // 2 + rng.randint(-mx // 2, mx // 2 + 1), (bg.height - p.height) // 2
+    bg.paste(p, (x, y), p)
+    if rng.random() < 0.7:
+        bg = bg.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.5)))
+    arr = np.asarray(bg).astype(np.float32) * rng.uniform(0.6, 1.2) + rng.uniform(-25, 25)
+    arr += np.random.default_rng(rng.randint(0, 1 << 30)).normal(0, rng.uniform(1, 6), arr.shape)
+    return Image.fromarray(arr.clip(0, 255).astype(np.uint8)), (x, y, p.width, p.height)
+
+
+def make_scene(rng: random.Random, fonts: list[Path], crop_ratio: float = 0.0):
     text = random_plate_text(rng)
     style = rng.choices(["white", "ev", "yellow"], weights=[6, 3, 1])[0]
     plate = render_plate(text, style, rng.choice(fonts), rng)
-    img, box = place_plate(random_background(rng), plate, rng)
+    if rng.random() < crop_ratio:
+        img, box = crop_scene(plate, rng)
+    else:
+        img, box = place_plate(random_background(rng), plate, rng)
     return img, text, style, box

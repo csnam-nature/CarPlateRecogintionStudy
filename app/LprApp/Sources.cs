@@ -100,9 +100,14 @@ public sealed class PcRecognizer : IRecognizer
 {
     private readonly LprEngine _engine;
 
-    public PcRecognizer(string modelPath) => _engine = new LprEngine(modelPath);
+    public PcRecognizer(RecognitionMethod method)
+    {
+        string model = method == RecognitionMethod.Sequence ? "lprnet.onnx" : "char_cnn.onnx";
+        _engine = new LprEngine(Path.Combine(AppContext.BaseDirectory, "models", model), method);
+    }
 
-    public string Name => $"{LprEngine.ModuleName} (lpr-core {LprEngine.CoreVersion}, 방식 A)";
+    public string Name => $"{LprEngine.ModuleName} (lpr-core {LprEngine.CoreVersion}, " +
+                          (_engine.Method == RecognitionMethod.Sequence ? "방식 B: LPRNet)" : "방식 A: 분할+CNN)");
     public int MaxWidth => _engine.MaxWidth;
     public int MaxHeight => _engine.MaxHeight;
 

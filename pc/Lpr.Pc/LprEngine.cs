@@ -5,6 +5,15 @@ using System.Text;
 
 namespace Lpr.Pc;
 
+/// <summary>인식 방식</summary>
+public enum RecognitionMethod
+{
+    /// <summary>방식 A: 글자 분할 + 글자 분류 CNN (models/char_cnn.onnx)</summary>
+    Segment = 0,
+    /// <summary>방식 B: LPRNet, 번호판 통째로 인식 (models/lprnet.onnx)</summary>
+    Sequence = 1,
+}
+
 /// <summary>인식 결과</summary>
 public sealed record LprResult(
     bool Found,
@@ -28,19 +37,26 @@ public sealed unsafe class LprEngine : IDisposable
 {
     public const string ModuleName = "PC CPU";
 
-    private readonly OnnxCharClassifier _classifier;
+    private readonly OnnxCharClassifier? _classifier;
+    private readonly OnnxSeqRecognizer? _seq;
     private readonly NativeMethods.ClassifyFn _classifyFn; // GC 방지용 참조 유지
+    private readonly NativeMethods.SeqFn _seqFn;
     private readonly NativeMethods.NowUsFn _nowFn;
     private IntPtr _ctx;
 
-    public LprEngine(string modelPath, int maxWidth = 640, int maxHeight = 480)
+    /// <param name="modelPath">방식 A: char_cnn.onnx, 방식 B: lprnet.onnx</param>
+    public LprEngine(string modelPath, RecognitionMethod method = RecognitionMethod.Segment,
+        int maxWidth = 640, int maxHeight = 480)
     {
-        _classifier = new OnnxCharClassifier(modelPath);
+        Method = method;
+        if (method == RecognitionMethod.Segment) _classifier = new OnnxCharClassifier(modelPath);
+        else _seq = new OnnxSeqRecognizer(modelPath);
+
         _classifyFn = (user, chars, n, probs, nc) =>
         {
             try
             {
-                _classifier.Classify(chars, n, probs, nc);
+                _classifier!.Classify(chars, n, probs, nc);
                 return 0;
             }
             catch
@@ -48,22 +64,33 @@ public sealed unsafe class LprEngine : IDisposable
                 return -1;
             }
         };
+        _seqFn = (user, plate, probs, maxT, nc1) =>
+        {
+            try { return _seq!.Recognize(plate, probs, maxT, nc1); }
+            catch { return -1; }
+        };
         _nowFn = () => (long)(Stopwatch.GetTimestamp() * (1_000_000.0 / Stopwatch.Frequency));
 
         NativeMethods.lpr_default_config(out var cfg);
         cfg.MaxWidth = maxWidth;
         cfg.MaxHeight = maxHeight;
+        cfg.Method = (int)method;
         cfg.Classify = Marshal.GetFunctionPointerForDelegate(_classifyFn);
+        cfg.Seq = Marshal.GetFunctionPointerForDelegate(_seqFn);
         cfg.NowUs = Marshal.GetFunctionPointerForDelegate(_nowFn);
         _ctx = NativeMethods.lpr_create(ref cfg);
         if (_ctx == IntPtr.Zero) throw new InvalidOperationException("lpr_create 실패");
 
         MaxWidth = maxWidth;
         MaxHeight = maxHeight;
-        if (_classifier.NumClasses != NativeMethods.lpr_num_classes())
-            throw new InvalidOperationException(
-                $"모델 클래스 수({_classifier.NumClasses})와 lpr-core 클래스 수({NativeMethods.lpr_num_classes()})가 다릅니다");
+        int nc = NativeMethods.lpr_num_classes();
+        if (_classifier != null && _classifier.NumClasses != nc)
+            throw new InvalidOperationException($"모델 클래스 수({_classifier.NumClasses})와 lpr-core 클래스 수({nc})가 다릅니다");
+        if (_seq != null && _seq.NumClassesWithBlank != nc + 1)
+            throw new InvalidOperationException($"LPRNet 출력 크기({_seq.NumClassesWithBlank})가 클래스 수+1({nc + 1})과 다릅니다");
     }
+
+    public RecognitionMethod Method { get; }
 
     public int MaxWidth { get; }
     public int MaxHeight { get; }
@@ -113,8 +140,10 @@ public sealed unsafe class LprEngine : IDisposable
             NativeMethods.lpr_destroy(_ctx);
             _ctx = IntPtr.Zero;
         }
-        _classifier.Dispose();
+        _classifier?.Dispose();
+        _seq?.Dispose();
         GC.KeepAlive(_classifyFn);
+        GC.KeepAlive(_seqFn);
         GC.KeepAlive(_nowFn);
     }
 }

@@ -10,6 +10,8 @@ internal static unsafe class NativeMethods
     public const int CharSize = 32;
     public const int MaxChars = 10;
     public const int MaxText = 48;
+    public const int SeqW = 128;
+    public const int SeqH = 32;
 
     public enum Format
     {
@@ -41,6 +43,9 @@ internal static unsafe class NativeMethods
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate long NowUsFn();
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int SeqFn(IntPtr user, byte* plate, float* probs, int maxT, int numClassesWithBlank);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct LprConfig
     {
@@ -51,6 +56,9 @@ internal static unsafe class NativeMethods
         public IntPtr Classify;
         public IntPtr ClassifyUser;
         public IntPtr NowUs;
+        public int Method;
+        public IntPtr Seq;
+        public IntPtr SeqUser;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -91,6 +99,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int lpr_last_chars(IntPtr ctx, out IntPtr chars);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int lpr_last_plate(IntPtr ctx, out IntPtr plate);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr lpr_version();
