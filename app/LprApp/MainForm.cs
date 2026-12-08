@@ -24,6 +24,7 @@ public sealed class MainForm : Form
     private readonly Button _stopBtn = new() { Text = "정지", AutoSize = true, Enabled = false };
     private readonly Button _csvBtn = new() { Text = "CSV 저장", AutoSize = true };
     private readonly Button _clearBtn = new() { Text = "초기화", AutoSize = true };
+    private readonly Button _saveBtn = new() { Text = "설정 저장", AutoSize = true };
     private readonly CheckBox _showCand = new() { Text = "미인식 후보 표시", AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
     private readonly NumericUpDown _stableN = new() { Minimum = 1, Maximum = 10, Value = 3, Width = 45 };
 
@@ -76,12 +77,13 @@ public sealed class MainForm : Form
         _stopBtn.Click += (_, _) => Stop();
         _csvBtn.Click += (_, _) => SaveCsv();
         _clearBtn.Click += (_, _) => ClearList();
+        _saveBtn.Click += (_, _) => SaveSettings();
         _list.SelectedIndexChanged += (_, _) => ShowSelectedRow();
 
         // 상단: [설정] 그룹(2줄) + [실행] 그룹(버튼)
         var row1 = Row(Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo,
             Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn);
-        var row2 = Row(Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand);
+        var row2 = Row(Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand, _saveBtn);
         var settingsRows = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         settingsRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         settingsRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
@@ -156,8 +158,7 @@ public sealed class MainForm : Form
             _recognizer?.Dispose();
         };
 
-        var defaultFolder = Path.Combine(AppContext.BaseDirectory, "samples");
-        if (Directory.Exists(defaultFolder)) _folderBox.Text = defaultFolder;
+        LoadSettings();
     }
 
     private static Label ViewTitle(string t) => new()
@@ -165,6 +166,46 @@ public sealed class MainForm : Form
         Text = t, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
         Font = new Font("맑은 고딕", 10, FontStyle.Bold), BackColor = Color.FromArgb(230, 230, 235),
     };
+
+    private static int Clamp(int v, int max) => Math.Clamp(v, 0, max);
+
+    private void LoadSettings()
+    {
+        var st = AppSettings.Load();
+        if (st.Method >= 0) _methodCombo.SelectedIndex = Clamp(st.Method, _methodCombo.Items.Count - 1);
+        _detCombo.SelectedIndex = Clamp(st.Detector, _detCombo.Items.Count - 1);
+        _inputCombo.SelectedIndex = Clamp(st.Input, _inputCombo.Items.Count - 1);
+        _camIndex.Value = Math.Clamp(st.CameraIndex, (int)_camIndex.Minimum, (int)_camIndex.Maximum);
+        _folderBox.Text = string.IsNullOrWhiteSpace(st.Folder) ? AppSettings.DefaultFolder : st.Folder;
+        _intervalMs.Value = Math.Clamp(st.IntervalMs, (int)_intervalMs.Minimum, (int)_intervalMs.Maximum);
+        _stableN.Value = Math.Clamp(st.StableFrames, (int)_stableN.Minimum, (int)_stableN.Maximum);
+        _showCand.Checked = st.ShowCandidates;
+        UpdateInputUi();
+    }
+
+    private void SaveSettings()
+    {
+        var st = new AppSettings
+        {
+            Method = _methodCombo.SelectedIndex,
+            Detector = _detCombo.SelectedIndex,
+            Input = _inputCombo.SelectedIndex,
+            CameraIndex = (int)_camIndex.Value,
+            Folder = _folderBox.Text.Trim(),
+            IntervalMs = (int)_intervalMs.Value,
+            StableFrames = (int)_stableN.Value,
+            ShowCandidates = _showCand.Checked,
+        };
+        try
+        {
+            st.Save();
+            _statusText.Text = "설정 저장: " + AppSettings.FilePath;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "설정 저장 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
 
     private static FlowLayoutPanel Row(params Control[] controls)
     {
