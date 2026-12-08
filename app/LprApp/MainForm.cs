@@ -17,7 +17,7 @@ public sealed class MainForm : Form
     private readonly ComboBox _methodCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
     private readonly ComboBox _detCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly NumericUpDown _camIndex = new() { Minimum = 0, Maximum = 9, Width = 45 };
-    private readonly TextBox _folderBox = new() { Width = 300 };
+    private readonly TextBox _folderBox = new() { Width = 260 };
     private readonly Button _browseBtn = new() { Text = "폴더...", AutoSize = true };
     private readonly NumericUpDown _intervalMs = new() { Minimum = 0, Maximum = 5000, Increment = 100, Value = 300, Width = 65 };
     private readonly Button _startBtn = new() { Text = "시작", AutoSize = true };
@@ -54,11 +54,12 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "차량번호판 인식 - 성능 확인";
-        Width = 1600;
-        Height = 950;
-        MinimumSize = new System.Drawing.Size(1200, 750);
+        // 첫 화면은 일반 창: 작업 영역의 90% 이내에서 1500x950
+        var wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1600, 1000);
+        Width = Math.Min(1500, (int)(wa.Width * 0.9));
+        Height = Math.Min(950, (int)(wa.Height * 0.9));
+        MinimumSize = new System.Drawing.Size(1280, 720);
         StartPosition = FormStartPosition.CenterScreen;
-        WindowState = FormWindowState.Maximized;
         Font = new Font("맑은 고딕", 9);
 
         _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라" });
@@ -77,18 +78,38 @@ public sealed class MainForm : Form
         _clearBtn.Click += (_, _) => ClearList();
         _list.SelectedIndexChanged += (_, _) => ShowSelectedRow();
 
-        // 창 폭이 좁아도 모든 컨트롤이 보이도록 자동 줄바꿈
-        var tools = new FlowLayoutPanel
+        // 상단: [설정] 그룹(2줄) + [실행] 그룹(버튼)
+        var row1 = Row(Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo,
+            Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn);
+        var row2 = Row(Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand);
+        var settingsRows = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        settingsRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        settingsRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        settingsRows.Controls.Add(row1, 0, 0);
+        settingsRows.Controls.Add(row2, 0, 1);
+        var settingsGroup = new GroupBox { Text = "설정", Dock = DockStyle.Fill, Padding = new Padding(6, 2, 6, 2) };
+        settingsGroup.Controls.Add(settingsRows);
+
+        foreach (var b in new[] { _startBtn, _stopBtn, _csvBtn, _clearBtn })
         {
-            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(4), WrapContents = true,
-        };
-        tools.Controls.AddRange(new Control[]
-        {
-            Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo, Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn,
-            Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand,
-            _startBtn, _stopBtn, _csvBtn, _clearBtn,
-        });
+            b.AutoSize = false;
+            b.Size = new System.Drawing.Size(90, 30);
+            b.Margin = new Padding(3);
+        }
+        _startBtn.Font = new Font(Font, FontStyle.Bold);
+        var runGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
+        runGrid.Controls.Add(_startBtn, 0, 0);
+        runGrid.Controls.Add(_stopBtn, 1, 0);
+        runGrid.Controls.Add(_csvBtn, 0, 1);
+        runGrid.Controls.Add(_clearBtn, 1, 1);
+        var runGroup = new GroupBox { Text = "실행", Dock = DockStyle.Fill, Padding = new Padding(6, 2, 6, 2) };
+        runGroup.Controls.Add(runGrid);
+
+        var tools = new TableLayoutPanel { Dock = DockStyle.Top, Height = 100, ColumnCount = 2, RowCount = 1, Padding = new Padding(4, 2, 4, 2) };
+        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
+        tools.Controls.Add(settingsGroup, 0, 0);
+        tools.Controls.Add(runGroup, 1, 0);
 
         var right = new Panel { Dock = DockStyle.Fill };
         right.Controls.Add(_stats);
@@ -144,6 +165,13 @@ public sealed class MainForm : Form
         Text = t, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
         Font = new Font("맑은 고딕", 10, FontStyle.Bold), BackColor = Color.FromArgb(230, 230, 235),
     };
+
+    private static FlowLayoutPanel Row(params Control[] controls)
+    {
+        var p = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+        p.Controls.AddRange(controls);
+        return p;
+    }
 
     private static Label Lbl(string t) => new() { Text = t, AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
 
