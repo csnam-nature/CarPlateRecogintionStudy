@@ -390,7 +390,7 @@ static int detect_candidates(lpr_ctx *c, int w, int h, candidate *cands, int max
         int bw = b->x1 - b->x0 + 1, bh = b->y1 - b->y0 + 1;
         float aspect = (float)bw / bh, fill = (float)b->count / (bw * bh), score;
         DBG("blob %d,%d %dx%d fill=%.2f\n", b->x0*2, b->y0*2, bw*2, bh*2, fill);
-        if (bw < 24 || bh < 7 || bw > sw * 3 / 4 || bh > sh / 3) continue;
+        if (bw < 24 || bh < 7 || bw > sw - 2 || bh > sh * 9 / 10) continue;
         if (aspect < 1.6f || aspect > 8.0f || fill < 0.35f) continue;
         /* 1줄 번호판 비율(약 4.7)에 가까울수록, 채움률이 높을수록 좋음 */
         score = fill * (1.0f - fabsf(aspect - 4.7f) / 8.0f) * sqrtf((float)bw * bh);
@@ -730,6 +730,12 @@ int lpr_recognize(lpr_ctx *c, const lpr_image *img, lpr_result *res)
 
     nc = detect_candidates(c, w, h, cands, c->cfg.max_candidates, 9, 0);
     nc = detect_candidates(c, w, h, cands, c->cfg.max_candidates, 17, nc);
+    /* 번호판만 잘린 사진 대비: 이미지 전체도 후보로 (가로세로 비율이 번호판에 가까울 때) */
+    if (nc < c->cfg.max_candidates && w >= h * 3 / 2 && w <= h * 7) {
+        cands[nc].r.x = 0; cands[nc].r.y = 0; cands[nc].r.w = w; cands[nc].r.h = h;
+        cands[nc].score = 0;
+        nc++;
+    }
     res->num_candidates = nc;
     res->t_detect_us = now_us(c) - t1;
 
@@ -789,7 +795,7 @@ int lpr_recognize(lpr_ctx *c, const lpr_image *img, lpr_result *res)
             }
             conf = decode_plate(c, hn, text, sizeof(text));
             /* 조각을 버리거나 합친 가설은 약간 불리하게 (그대로인 분할을 우선) */
-            if (drop) conf -= 0.08f;
+            if (drop) conf -= 0.05f;
             if (merge >= 0) conf -= 0.02f;
             t_cls += now_us(c) - tc;
             DBG("  hyp %d n=%d conf=%.3f %s\n", hyp, hn, conf, text);
