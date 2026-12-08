@@ -96,7 +96,12 @@ public sealed class MainForm : Form
 
         UpdateInputUi();
         UpdateStats(null);
-        FormClosing += (_, _) => { Stop(); _recognizer?.Dispose(); };
+        FormClosing += (_, _) =>
+        {
+            _cts?.Cancel();
+            try { _worker?.Wait(3000); } catch { /* 취소 */ }
+            _recognizer?.Dispose();
+        };
 
         var defaultFolder = Path.Combine(AppContext.BaseDirectory, "samples");
         if (Directory.Exists(defaultFolder)) _folderBox.Text = defaultFolder;
@@ -145,24 +150,36 @@ public sealed class MainForm : Form
         _startBtn.Enabled = false;
         _stopBtn.Enabled = true;
         _inputCombo.Enabled = false;
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
         int interval = (int)_intervalMs.Value;
-        var token = _cts.Token;
-        _worker = Task.Run(() => Loop(source, interval, token), token);
+        _worker = Task.Run(() => Loop(source, interval, cts), cts.Token);
     }
 
+    /// <summary>정지 요청. 작업이 실제로 끝나면 OnWorkerFinished에서 시작 버튼을 다시 켠다.</summary>
     private void Stop()
     {
         _cts?.Cancel();
-        try { _worker?.Wait(2000); } catch { /* 취소 */ }
+        _stopBtn.Enabled = false;
+        _statusText.Text = "정지 중...";
+    }
+
+    private void OnWorkerFinished(CancellationTokenSource cts, bool completed)
+    {
+        // 이전 실행의 완료 알림이 새 실행에 영향을 주지 않도록 자기 실행일 때만 처리
+        if (!ReferenceEquals(_cts, cts)) return;
+        _cts = null;
         _worker = null;
+        cts.Dispose();
         _startBtn.Enabled = true;
         _stopBtn.Enabled = false;
         _inputCombo.Enabled = true;
+        _statusText.Text = (completed ? "완료: " : "정지: ") + _run.Summary();
     }
 
-    private void Loop(IFrameSource source, int intervalMs, CancellationToken token)
+    private void Loop(IFrameSource source, int intervalMs, CancellationTokenSource cts)
     {
+        var token = cts.Token;
         var rec = _recognizer!;
         var fpsWatch = Stopwatch.StartNew();
         int fpsFrames = 0;
@@ -198,14 +215,11 @@ public sealed class MainForm : Form
                     double fpsNow = fps;
                     BeginInvoke(() => ShowResult(bmp, r, file, fpsNow));
                 }
-                if (source.IsFinite && intervalMs > 0) Thread.Sleep(intervalMs);
+                if (source.IsFinite && intervalMs > 0) token.WaitHandle.WaitOne(intervalMs); // 정지 시 즉시 깨어남
             }
         }
-        BeginInvoke(() =>
-        {
-            Stop();
-            _statusText.Text = "완료: " + _run.Summary();
-        });
+        bool completed = !token.IsCancellationRequested;
+        if (IsHandleCreated) BeginInvoke(() => OnWorkerFinished(cts, completed));
     }
 
     private static Bitmap Overlay(Mat img, LprResult r)

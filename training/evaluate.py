@@ -25,13 +25,15 @@ def main():
     lpr = Lpr(OnnxClassifier(a.model))
     files = sorted(a.images.glob("*.jpg"))
     rows, n_ok, n_found, ev_ok, ev_n, ts = [], 0, 0, 0, 0, []
-    styles = {}
+    styles, truths = {}, {}
     lab = a.images / "labels.csv"
     if lab.exists():
-        styles = {r["file"]: r.get("style", "") for r in csv.DictReader(open(lab, encoding="utf-8-sig"))}
+        for r in csv.DictReader(open(lab, encoding="utf-8-sig")):
+            styles[r["file"]] = r.get("style", "")
+            truths[r["file"]] = r.get("plate", "")
     for f in files:
         m = PLATE_RE.search(f.stem)
-        gt = m.group(1) if m else ""
+        gt = truths.get(f.name) or (m.group(1) if m else "")
         img = cv2.imdecode(np.fromfile(str(f), np.uint8), cv2.IMREAD_COLOR)
         r = lpr.recognize(img)
         ok = r["found"] and r["text"] == gt
