@@ -25,7 +25,8 @@ public sealed class MainForm : Form
     private readonly Button _csvBtn = new() { Text = "CSV 저장", AutoSize = true };
     private readonly Button _clearBtn = new() { Text = "초기화", AutoSize = true };
 
-    // 영상과 결과
+    // 영상과 결과: 왼쪽 원본, 오른쪽 검출 결과
+    private readonly PictureBox _srcView = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black };
     private readonly PictureBox _view = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black };
     private readonly Label _plateLabel = new()
     {
@@ -51,9 +52,11 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "차량번호판 인식 - 성능 확인";
-        Width = 1280;
-        Height = 860;
+        Width = 1600;
+        Height = 950;
+        MinimumSize = new System.Drawing.Size(1200, 750);
         StartPosition = FormStartPosition.CenterScreen;
+        WindowState = FormWindowState.Maximized;
         Font = new Font("맑은 고딕", 9);
 
         _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라" });
@@ -69,9 +72,15 @@ public sealed class MainForm : Form
         _startBtn.Click += (_, _) => Start();
         _stopBtn.Click += (_, _) => Stop();
         _csvBtn.Click += (_, _) => SaveCsv();
-        _clearBtn.Click += (_, _) => { _run.Reset(); _list.Items.Clear(); UpdateStats(null); };
+        _clearBtn.Click += (_, _) => ClearList();
+        _list.SelectedIndexChanged += (_, _) => ShowSelectedRow();
 
-        var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(4), WrapContents = false };
+        // 창 폭이 좁아도 모든 컨트롤이 보이도록 자동 줄바꿈
+        var tools = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(4), WrapContents = true,
+        };
         tools.Controls.AddRange(new Control[]
         {
             Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo, Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn,
@@ -82,13 +91,24 @@ public sealed class MainForm : Form
         right.Controls.Add(_stats);
         right.Controls.Add(_plateLabel);
 
-        var top = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 860 };
-        top.Panel1.Controls.Add(_view);
-        top.Panel2.Controls.Add(right);
+        // 원본 | 검출 결과 | 번호·성능 (3열)
+        var views = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2 };
+        views.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        views.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        views.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 340));
+        views.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        views.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        views.Controls.Add(ViewTitle("원본 이미지"), 0, 0);
+        views.Controls.Add(ViewTitle("검출 결과 (번호판·글자 영역)"), 1, 0);
+        views.Controls.Add(ViewTitle("인식 번호 / 성능"), 2, 0);
+        views.Controls.Add(_srcView, 0, 1);
+        views.Controls.Add(_view, 1, 1);
+        views.Controls.Add(right, 2, 1);
 
-        var main = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 540 };
-        main.Panel1.Controls.Add(top);
+        var main = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+        main.Panel1.Controls.Add(views);
         main.Panel2.Controls.Add(_list);
+        Shown += (_, _) => main.SplitterDistance = Math.Max(200, (int)(main.Height * 0.62));
 
         foreach (var (name, w) in new[]
                  {
@@ -114,6 +134,12 @@ public sealed class MainForm : Form
         var defaultFolder = Path.Combine(AppContext.BaseDirectory, "samples");
         if (Directory.Exists(defaultFolder)) _folderBox.Text = defaultFolder;
     }
+
+    private static Label ViewTitle(string t) => new()
+    {
+        Text = t, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+        Font = new Font("맑은 고딕", 10, FontStyle.Bold), BackColor = Color.FromArgb(230, 230, 235),
+    };
 
     private static Label Lbl(string t) => new() { Text = t, AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
 
@@ -223,9 +249,10 @@ public sealed class MainForm : Form
                         fpsFrames = 0;
                         fpsWatch.Restart();
                     }
+                    var src = img.ToBitmap();
                     var bmp = Overlay(img, r);
                     double fpsNow = fps;
-                    BeginInvoke(() => ShowResult(bmp, r, file, fpsNow));
+                    BeginInvoke(() => ShowResult(src, bmp, r, file, fpsNow));
                 }
                 if (source.IsFinite && intervalMs > 0) token.WaitHandle.WaitOne(intervalMs); // 정지 시 즉시 깨어남
             }
@@ -234,9 +261,11 @@ public sealed class MainForm : Form
         if (IsHandleCreated) BeginInvoke(() => OnWorkerFinished(cts, completed));
     }
 
-    private static Bitmap Overlay(Mat img, LprResult r)
+    private static Bitmap Overlay(Mat img, LprResult r) => Overlay(img.ToBitmap(), r);
+
+    /// <summary>bmp 위에 번호판·글자 영역과 인식 번호를 그린다 (bmp를 그대로 반환)</summary>
+    private static Bitmap Overlay(Bitmap bmp, LprResult r)
     {
-        var bmp = img.ToBitmap();
         if (r.NumCandidates == 0 && r.Chars.Length == 0) return bmp;
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -259,11 +288,19 @@ public sealed class MainForm : Form
         return bmp;
     }
 
-    private void ShowResult(Bitmap bmp, LprResult r, string? file, double fps)
+    private void SetImages(Bitmap? src, Bitmap? det)
     {
-        var old = _view.Image;
-        _view.Image = bmp;
-        old?.Dispose();
+        var o1 = _srcView.Image;
+        var o2 = _view.Image;
+        _srcView.Image = src;
+        _view.Image = det;
+        if (o1 != null && !_snapshots.Contains(o1)) o1.Dispose();
+        if (o2 != null) o2.Dispose();
+    }
+
+    private void ShowResult(Bitmap src, Bitmap bmp, LprResult r, string? file, double fps)
+    {
+        SetImages(src, bmp);
 
         string truth = file != null ? PlateRe.Match(Path.GetFileNameWithoutExtension(file)).Value : "";
         _run.Add(r, truth);
@@ -284,10 +321,68 @@ public sealed class MainForm : Form
                 r.SegmentMs.ToString("F2"), r.ClassifyMs.ToString("F2"), r.TotalMs.ToString("F2"),
             });
             if (truth.Length > 0 && !match) item.ForeColor = Color.Red;
+            // 끝나거나 정지한 뒤 목록에서 골라 다시 보기 위한 정보 (카메라는 원본 프레임 보관)
+            Bitmap? snap = null;
+            if (file == null)
+            {
+                snap = new Bitmap(src);
+                _snapshots.Add(snap);
+            }
+            item.Tag = new RowData(file, snap, r, fps);
             _list.Items.Add(item);
             item.EnsureVisible();
         }
         UpdateStats(r, fps);
+    }
+
+    private sealed record RowData(string? File, Bitmap? Snapshot, LprResult Result, double Fps);
+
+    private readonly HashSet<Image> _snapshots = new();
+
+    private bool IsRunning => _cts != null;
+
+    /// <summary>실행 중이 아닐 때 목록에서 고른 행의 원본·검출 결과·성능을 다시 표시</summary>
+    private void ShowSelectedRow()
+    {
+        if (IsRunning || _list.SelectedItems.Count == 0) return;
+        if (_list.SelectedItems[0].Tag is not RowData d) return;
+        Bitmap src;
+        try
+        {
+            if (d.Snapshot != null) src = new Bitmap(d.Snapshot);
+            else
+            {
+                using var raw = Cv2.ImDecode(File.ReadAllBytes(d.File!), ImreadModes.Color);
+                if (raw.Empty()) throw new IOException("이미지를 읽을 수 없습니다");
+                int mw = _recognizer?.MaxWidth ?? 640, mh = _recognizer?.MaxHeight ?? 480;
+                using var img = ImageUtil.FitTo(raw, mw, mh);
+                src = img.ToBitmap();
+            }
+        }
+        catch (Exception ex)
+        {
+            _statusText.Text = "이미지 열기 실패: " + ex.Message;
+            return;
+        }
+        var det = Overlay(new Bitmap(src), d.Result);
+        SetImages(src, det);
+        var r = d.Result;
+        _plateLabel.Text = r.Found ? r.Text : "-";
+        _plateLabel.BackColor = r.Found ? (r.IsEv ? Color.LightSkyBlue : Color.White) : Color.Gainsboro;
+        UpdateStats(r, d.Fps);
+        _statusText.Text = "선택: " + (d.File != null ? Path.GetFileName(d.File) : _list.SelectedItems[0].SubItems[1].Text);
+    }
+
+    private void ClearList()
+    {
+        _run.Reset();
+        _list.Items.Clear();
+        SetImages(null, null);
+        foreach (var b in _snapshots) b.Dispose();
+        _snapshots.Clear();
+        _plateLabel.Text = "-";
+        _plateLabel.BackColor = Color.White;
+        UpdateStats(null);
     }
 
     private void UpdateStats(LprResult? r, double fps = 0)
