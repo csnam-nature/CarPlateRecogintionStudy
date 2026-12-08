@@ -121,6 +121,8 @@ def main():
         return loss
 
     ds = tf.data.Dataset.from_tensor_slices((xt, yt, lt)).shuffle(20000).batch(128).prefetch(2)
+    a.out.mkdir(parents=True, exist_ok=True)
+    ckpt = a.out / f"{a.name}_best.weights.h5"
     best = -1.0
     for ep in range(a.epochs):
         losses = [float(step(xb, yb, lb)) for xb, yb, lb in ds]
@@ -130,8 +132,8 @@ def main():
         print(f"epoch {ep + 1}/{a.epochs} loss {np.mean(losses):.3f} val exact {acc:.4f}", flush=True)
         if acc >= best:
             best = acc
-            infer_model.save_weights(f"/tmp/{a.name}_best.weights.h5")
-    infer_model.load_weights(f"/tmp/{a.name}_best.weights.h5")
+            infer_model.save_weights(str(ckpt))
+    infer_model.load_weights(str(ckpt))
     print(f"best val exact {best:.4f}")
 
     a.out.mkdir(parents=True, exist_ok=True)

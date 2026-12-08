@@ -73,6 +73,10 @@ def main():
             if im is None:
                 continue
             n += 1
+            h, w = im.shape[:2]
+            if w > 640 or h > 480:
+                s = min(640 / w, 480 / h)
+                im = cv2.resize(im, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
             okr += add(im, t)
         print(f"real usable {okr}/{n}")
     a.out.parent.mkdir(parents=True, exist_ok=True)

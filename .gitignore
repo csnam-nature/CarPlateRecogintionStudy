@@ -10,3 +10,4 @@ __pycache__/
 dataset/aihub/
 dataset/*.npz
 dataset/synth_test/
+*.weights.h5
