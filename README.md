@@ -66,11 +66,18 @@ ESP32에는 무거워(약 2,200만 바이트) PC 비교용으로만 쓴다.
 
 필요: Visual Studio 2022 (".NET 데스크톱 개발" + "C++를 사용한 데스크톱 개발" 워크로드), .NET 8 SDK
 
-```bat
-build_native.bat            :: core\build\Release\lprcore.dll 생성
+PowerShell (저장소 폴더에서):
+
+```powershell
+git pull
+.\build_native.bat                      # core\build\Release\lprcore.dll 생성
 dotnet build LprStudy.sln -c Release
-app\LprApp\bin\Release\net8.0-windows\LprApp.exe
+.\app\LprApp\bin\Release\net8.0-windows\LprApp.exe
 ```
+
+> **코드를 새로 받을 때마다 `.\build_native.bat`을 먼저 실행하세요.** C 코어(lprcore.dll)는 dotnet build로 다시
+> 빌드되지 않습니다. 예전 dll이 남아 있으면 앱이 "lprcore 네이티브 라이브러리 버전이 다릅니다" 오류를 띄웁니다.
+> PowerShell에서는 앞에 `.\`를 붙여야 실행됩니다 (명령 프롬프트 cmd에서는 `build_native.bat`).
 
 - 앱에서 **입력**을 `JPEG 폴더` 또는 `PC 카메라`로 고르고 **시작**
 - 파일명에 번호가 있으면(예: `0001_123가4567.jpg`) 정답과 자동 비교

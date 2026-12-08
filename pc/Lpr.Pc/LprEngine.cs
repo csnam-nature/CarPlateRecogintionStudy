@@ -59,7 +59,7 @@ public sealed unsafe class LprEngine : IDisposable
         if (core != ExpectedCoreVersion)
             throw new InvalidOperationException(
                 $"lprcore 네이티브 라이브러리 버전({core})이 필요한 버전({ExpectedCoreVersion})과 다릅니다. " +
-                "build_native.bat 을 다시 실행해 lprcore.dll 을 새로 빌드한 뒤 솔루션을 다시 빌드하세요.");
+                ".\build_native.bat 을 다시 실행해 lprcore.dll 을 새로 빌드한 뒤 솔루션을 다시 빌드하세요.");
         Method = method;
         if (detectorPath != null) _detector = new OnnxPlateDetector(detectorPath, maxWidth, maxHeight);
         if (method == RecognitionMethod.Segment) _classifier = new OnnxCharClassifier(modelPath);

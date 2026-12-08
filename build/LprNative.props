@@ -12,6 +12,6 @@
     <None Include="$(LprRoot)models\plate_kr_rtmdet_v4_dyn.onnx" Condition="Exists('$(LprRoot)models\plate_kr_rtmdet_v4_dyn.onnx')" Link="models\plate_kr_rtmdet_v4_dyn.onnx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="LprWarnNative" BeforeTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Windows')) And !Exists('$(LprRoot)core\build\Release\lprcore.dll')">
-    <Warning Text="lprcore.dll 이 없습니다. 먼저 build_native.bat 을 실행하세요 (core/README.md)." />
+    <Warning Text="lprcore.dll 이 없습니다. 먼저 .\build_native.bat 을 실행하세요 (core/README.md)." />
   </Target>
 </Project>
