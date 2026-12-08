@@ -863,6 +863,9 @@ int lpr_recognize(lpr_ctx *c, const lpr_image *img, lpr_result *res)
         DBG("cand %d,%d %dx%d skew=%.3f\n", r.x, r.y, r.w, r.h, skew);
         if (c->cfg.method == LPR_METHOD_SEQUENCE) {
             int have_band = find_text_band(c, &by0, &by1), T, nch;
+            /* 번호판 검증: 글자 줄(행 방향 명암 변화가 많은 띠)이 없으면 번호판이 아닌 것으로 본다.
+               LPRNet은 번호판만 학습해 번호판이 아닌 영역도 번호처럼 읽는 경우가 있다. */
+            if (!have_band) { DBG("  seq: no band\n"); t_seg += now_us(c) - ts; continue; }
             build_seq_image(c, dark, have_band, by0, by1);
             tc = now_us(c);
             t_seg += tc - ts;

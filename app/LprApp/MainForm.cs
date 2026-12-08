@@ -24,6 +24,8 @@ public sealed class MainForm : Form
     private readonly Button _stopBtn = new() { Text = "정지", AutoSize = true, Enabled = false };
     private readonly Button _csvBtn = new() { Text = "CSV 저장", AutoSize = true };
     private readonly Button _clearBtn = new() { Text = "초기화", AutoSize = true };
+    private readonly CheckBox _showCand = new() { Text = "미인식 후보 표시", AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
+    private readonly NumericUpDown _stableN = new() { Minimum = 1, Maximum = 10, Value = 3, Width = 45 };
 
     // 영상과 결과: 왼쪽 원본, 오른쪽 검출 결과
     private readonly PictureBox _srcView = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black };
@@ -84,7 +86,8 @@ public sealed class MainForm : Form
         tools.Controls.AddRange(new Control[]
         {
             Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo, Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn,
-            Lbl("간격(ms)"), _intervalMs, _startBtn, _stopBtn, _csvBtn, _clearBtn,
+            Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand,
+            _startBtn, _stopBtn, _csvBtn, _clearBtn,
         });
 
         var right = new Panel { Dock = DockStyle.Fill };
@@ -117,6 +120,7 @@ public sealed class MainForm : Form
                  })
             _list.Columns.Add(name, w);
 
+        Shown += (_, _) => FitColumns();
         _status.Items.Add(_statusText);
         Controls.Add(main);
         Controls.Add(tools);
@@ -213,6 +217,7 @@ public sealed class MainForm : Form
         _methodCombo.Enabled = true;
         _detCombo.Enabled = true;
         _statusText.Text = (completed ? "완료: " : "정지: ") + _run.Summary();
+        FitColumns();
     }
 
     private void Loop(IFrameSource source, int intervalMs, CancellationTokenSource cts)
@@ -220,6 +225,9 @@ public sealed class MainForm : Form
         var token = cts.Token;
         var rec = _recognizer!;
         var fpsWatch = Stopwatch.StartNew();
+        string stableText = "";
+        int stableCount = 0, stableNeed = (int)_stableN.Value;
+        bool showCand = _showCand.Checked;
         int fpsFrames = 0;
         double fps = 0;
         using (source)
@@ -249,8 +257,15 @@ public sealed class MainForm : Form
                         fpsFrames = 0;
                         fpsWatch.Restart();
                     }
+                    // 카메라: 같은 번호가 연속 N프레임 나와야 확정 (한두 프레임 오인식 제거)
+                    if (file == null)
+                    {
+                        if (r.Found && r.Text == stableText) stableCount++;
+                        else { stableText = r.Found ? r.Text : ""; stableCount = r.Found ? 1 : 0; }
+                        if (r.Found && stableCount < stableNeed) r = r with { Found = false };
+                    }
                     var src = img.ToBitmap();
-                    var bmp = Overlay(img, r);
+                    var bmp = Overlay(img, r, showCand);
                     double fpsNow = fps;
                     BeginInvoke(() => ShowResult(src, bmp, r, file, fpsNow));
                 }
@@ -261,12 +276,14 @@ public sealed class MainForm : Form
         if (IsHandleCreated) BeginInvoke(() => OnWorkerFinished(cts, completed));
     }
 
-    private static Bitmap Overlay(Mat img, LprResult r) => Overlay(img.ToBitmap(), r);
+    private static Bitmap Overlay(Mat img, LprResult r, bool showCandidate) => Overlay(img.ToBitmap(), r, showCandidate);
 
     /// <summary>bmp 위에 번호판·글자 영역과 인식 번호를 그린다 (bmp를 그대로 반환)</summary>
-    private static Bitmap Overlay(Bitmap bmp, LprResult r)
+    /// <remarks>주황 박스 = 번호판 후보로 검사했지만 번호를 읽지 못한(또는 카메라에서 아직 확정 안 된) 영역</remarks>
+    private static Bitmap Overlay(Bitmap bmp, LprResult r, bool showCandidate)
     {
         if (r.NumCandidates == 0 && r.Chars.Length == 0) return bmp;
+        if (!r.Found && (!showCandidate || r.Plate.Width <= 0)) return bmp;
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var color = r.Found ? (r.IsEv ? Color.DeepSkyBlue : Color.Lime) : Color.Orange;
@@ -331,8 +348,27 @@ public sealed class MainForm : Form
             item.Tag = new RowData(file, snap, r, fps);
             _list.Items.Add(item);
             item.EnsureVisible();
+            if (_list.Items.Count <= 3 || _list.Items.Count % 50 == 0) FitColumns();
         }
         UpdateStats(r, fps);
+    }
+
+    /// <summary>목록 열 너비를 제목과 내용 중 넓은 쪽에 맞춤 (잘림 방지)</summary>
+    private void FitColumns()
+    {
+        _list.BeginUpdate();
+        foreach (ColumnHeader col in _list.Columns)
+        {
+            int header = TextRenderer.MeasureText(col.Text, _list.Font).Width + 18;
+            int content = header;
+            if (_list.Items.Count > 0)
+            {
+                col.Width = -1; // 내용에 맞춤
+                content = col.Width;
+            }
+            col.Width = Math.Max(Math.Max(header, content) + 8, 50);
+        }
+        _list.EndUpdate();
     }
 
     private sealed record RowData(string? File, Bitmap? Snapshot, LprResult Result, double Fps);
@@ -364,7 +400,7 @@ public sealed class MainForm : Form
             _statusText.Text = "이미지 열기 실패: " + ex.Message;
             return;
         }
-        var det = Overlay(new Bitmap(src), d.Result);
+        var det = Overlay(new Bitmap(src), d.Result, _showCand.Checked);
         SetImages(src, det);
         var r = d.Result;
         _plateLabel.Text = r.Found ? r.Text : "-";

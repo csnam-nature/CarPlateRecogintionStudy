@@ -104,7 +104,7 @@ public sealed unsafe class LprEngine : IDisposable
     }
 
     /// <summary>이 C# 모듈이 맞춰진 lpr-core 버전 (core/include/lpr_core.h 의 LPR_VERSION)</summary>
-    public const string ExpectedCoreVersion = "0.2.0";
+    public const string ExpectedCoreVersion = "0.2.1";
 
     public RecognitionMethod Method { get; }
 

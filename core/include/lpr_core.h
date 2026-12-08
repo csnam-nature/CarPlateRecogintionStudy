@@ -28,7 +28,7 @@ extern "C" {
 #define LPR_API
 #endif
 
-#define LPR_VERSION "0.2.0"
+#define LPR_VERSION "0.2.1"
 
 /* 글자 분류기 입력 크기 (흑백, 0~255, 글자=흰색 255, 배경=검정 0) */
 #define LPR_CHAR_SIZE 32
