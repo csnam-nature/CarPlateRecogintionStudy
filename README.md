@@ -41,6 +41,27 @@ lpr-core(C)가 하므로 PC·ESP32에서 같다. 글자 분할이 없어 테두�
 
 모든 단계의 처리시간(마이크로초)을 결과에 담아 플랫폼 간 비교에 쓴다.
 
+### NN 번호판 검출기 (PC 전용, 선택)
+
+공개 모델 [kr-plate-detector](https://huggingface.co/miraclenote78/kr-plate-detector)
+(RTMDet-tiny, **Apache-2.0**, 한국 번호판 합성 데이터 학습)를 고전 CV 검출 대신 쓸 수 있다.
+NN이 번호판 박스를 찾으면 여백을 두고 잘라 lpr-core에 넘기고, 못 찾으면 고전 CV 검출로 대체한다.
+ESP32에는 무거워(약 2,200만 바이트) PC 비교용으로만 쓴다.
+
+1. Hugging Face에서 `plate_kr_rtmdet_v4.onnx`를 받아 `models/`에 둔다 (용량이 커서 저장소에는 넣지 않음)
+2. `python training/make_dynamic_detector.py models/plate_kr_rtmdet_v4.onnx`
+   → `plate_kr_rtmdet_v4_dyn.onnx` (입력 크기 가변, 640×480으로 돌려 960×960보다 약 3배 빠름)
+3. 앱에서 **검출**을 `NN (kr-plate)`로 고른다. CLI는 `--det=models/plate_kr_rtmdet_v4_dyn.onnx`
+
+| 방식 B + 검출 | 합성 300장 (640×480 장면) | 실사진 55장 (번호판 크롭) | 처리시간* |
+|---|---|---|---|
+| 고전 CV | 96.7% | 60.0% | 약 5 ms |
+| NN 960×960 | 98.7% | 61.8% | 약 120 ms |
+| NN 640×480 (동적) | 97.3% | 61.8% (C# 63.6%) | 약 50~60 ms |
+
+\* 클라우드 컨테이너 CPU 측정값. 실사진은 이미 번호판만 잘린 사진이라 검출기 효과를 보기 어렵다.
+장면 사진(AI Hub)으로 다시 비교해야 한다.
+
 ## Windows에서 빌드·실행
 
 필요: Visual Studio 2022 (".NET 데스크톱 개발" + "C++를 사용한 데스크톱 개발" 워크로드), .NET 8 SDK
@@ -53,7 +74,7 @@ app\LprApp\bin\Release\net8.0-windows\LprApp.exe
 
 - 앱에서 **입력**을 `JPEG 폴더` 또는 `PC 카메라`로 고르고 **시작**
 - 파일명에 번호가 있으면(예: `0001_123가4567.jpg`) 정답과 자동 비교
-- 콘솔 측정: `dotnet pc\Lpr.Pc.Cli\bin\Release\net8.0\lpr-bench.dll <폴더> [모델] [결과.csv]`
+- 콘솔 측정: `dotnet pc\Lpr.Pc.Cli\bin\Release\net8.0\lpr-bench.dll <폴더> [모델] [결과.csv] [--det=검출기.onnx]`
 
 ## 학습 (Python)
 
@@ -70,6 +91,9 @@ python evaluate.py --images ../dataset/synth_test --model ../models/char_cnn.onn
 python build_seq_dataset.py --scenes 25000 --out ../dataset/seq.npz
 python train_lprnet.py --data ../dataset/seq.npz --epochs 25
 python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx
+# NN 검출기와 비교
+python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx \
+    --detector ../models/plate_kr_rtmdet_v4_dyn.onnx --det-size 640x480
 ```
 
 AI Hub 데이터를 받으면 `build_char_dataset.py --real <폴더>`로 실제 사진의 글자를 추가해 재학습한다
@@ -84,5 +108,5 @@ AI Hub 데이터를 받으면 `build_char_dataset.py --real <폴더>`로 실제 
 ## 라이선스 정책
 
 상용화를 전제로 MIT / Apache 2.0 / BSD 계열만 사용한다 (ONNX Runtime MIT, OpenCvSharp Apache 2.0,
-TensorFlow Apache 2.0). AGPL(Ultralytics YOLO, esp-detection)은 사용하지 않는다.
+TensorFlow Apache 2.0, kr-plate-detector Apache 2.0). AGPL(Ultralytics YOLO, esp-detection)은 사용하지 않는다.
 나눔 글꼴(OFL)은 학습 데이터 생성에만 쓰고 제품에 포함하지 않는다.
