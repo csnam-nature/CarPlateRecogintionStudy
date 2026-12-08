@@ -14,6 +14,8 @@ public sealed class MainForm : Form
 
     // 상단 도구
     private readonly ComboBox _inputCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
+    private readonly ComboBox _methodCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+    private readonly ComboBox _detCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly NumericUpDown _camIndex = new() { Minimum = 0, Maximum = 9, Width = 45 };
     private readonly TextBox _folderBox = new() { Width = 300 };
     private readonly Button _browseBtn = new() { Text = "폴더...", AutoSize = true };
@@ -57,6 +59,12 @@ public sealed class MainForm : Form
         _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라" });
         _inputCombo.SelectedIndex = 0;
         _inputCombo.SelectedIndexChanged += (_, _) => UpdateInputUi();
+        _methodCombo.Items.AddRange(new object[] { "A: 분할+CNN", "B: LPRNet" });
+        _methodCombo.SelectedIndex = File.Exists(Path.Combine(AppContext.BaseDirectory, "models", "lprnet.onnx")) ? 1 : 0;
+        _methodCombo.SelectedIndexChanged += (_, _) => { _recognizer?.Dispose(); _recognizer = null; };
+        _detCombo.Items.AddRange(new object[] { "고전 CV", "NN (kr-plate)" });
+        _detCombo.SelectedIndex = 0;
+        _detCombo.SelectedIndexChanged += (_, _) => { _recognizer?.Dispose(); _recognizer = null; };
         _browseBtn.Click += (_, _) => BrowseFolder();
         _startBtn.Click += (_, _) => Start();
         _stopBtn.Click += (_, _) => Stop();
@@ -66,7 +74,7 @@ public sealed class MainForm : Form
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(4), WrapContents = false };
         tools.Controls.AddRange(new Control[]
         {
-            Lbl("입력"), _inputCombo, Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn,
+            Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo, Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn,
             Lbl("간격(ms)"), _intervalMs, _startBtn, _stopBtn, _csvBtn, _clearBtn,
         });
 
@@ -127,8 +135,8 @@ public sealed class MainForm : Form
     private IRecognizer GetRecognizer()
     {
         if (_recognizer != null) return _recognizer;
-        var model = Path.Combine(AppContext.BaseDirectory, "models", "char_cnn.onnx");
-        _recognizer = new PcRecognizer(model);
+        var method = _methodCombo.SelectedIndex == 1 ? RecognitionMethod.Sequence : RecognitionMethod.Segment;
+        _recognizer = new PcRecognizer(method, _detCombo.SelectedIndex == 1);
         return _recognizer;
     }
 
@@ -150,6 +158,8 @@ public sealed class MainForm : Form
         _startBtn.Enabled = false;
         _stopBtn.Enabled = true;
         _inputCombo.Enabled = false;
+        _methodCombo.Enabled = false;
+        _detCombo.Enabled = false;
         var cts = new CancellationTokenSource();
         _cts = cts;
         int interval = (int)_intervalMs.Value;
@@ -174,6 +184,8 @@ public sealed class MainForm : Form
         _startBtn.Enabled = true;
         _stopBtn.Enabled = false;
         _inputCombo.Enabled = true;
+        _methodCombo.Enabled = true;
+        _detCombo.Enabled = true;
         _statusText.Text = (completed ? "완료: " : "정지: ") + _run.Summary();
     }
 

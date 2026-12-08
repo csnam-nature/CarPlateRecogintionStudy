@@ -100,9 +100,28 @@ public sealed class PcRecognizer : IRecognizer
 {
     private readonly LprEngine _engine;
 
-    public PcRecognizer(string modelPath) => _engine = new LprEngine(modelPath);
+    /// <summary>NN 검출기 모델 파일 (models/ 폴더, 동적 입력 모델 우선)</summary>
+    public static string? FindDetector()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "models");
+        foreach (var n in new[] { "plate_kr_rtmdet_v4_dyn.onnx", "plate_kr_rtmdet_v4.onnx" })
+            if (File.Exists(Path.Combine(dir, n))) return Path.Combine(dir, n);
+        return null;
+    }
 
-    public string Name => $"{LprEngine.ModuleName} (lpr-core {LprEngine.CoreVersion}, 방식 A)";
+    public PcRecognizer(RecognitionMethod method, bool nnDetector = false)
+    {
+        string model = method == RecognitionMethod.Sequence ? "lprnet.onnx" : "char_cnn.onnx";
+        string? det = null;
+        if (nnDetector)
+            det = FindDetector() ?? throw new FileNotFoundException(
+                "NN 검출기 모델이 없습니다. models/plate_kr_rtmdet_v4.onnx 를 받아 두세요 (README의 'NN 번호판 검출기' 참고).");
+        _engine = new LprEngine(Path.Combine(AppContext.BaseDirectory, "models", model), method, detectorPath: det);
+    }
+
+    public string Name => $"{LprEngine.ModuleName} (lpr-core {LprEngine.CoreVersion}, " +
+                          (_engine.Method == RecognitionMethod.Sequence ? "방식 B: LPRNet" : "방식 A: 분할+CNN") +
+                          (_engine.UsesNnDetector ? $", NN 검출 {_engine.DetectorInput})" : ", 고전 CV 검출)");
     public int MaxWidth => _engine.MaxWidth;
     public int MaxHeight => _engine.MaxHeight;
 

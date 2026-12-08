@@ -28,12 +28,15 @@ class Image(C.Structure):
 
 CLASSIFY_FN = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_uint8), C.c_int, C.POINTER(C.c_float), C.c_int)
 NOW_FN = C.CFUNCTYPE(C.c_int64)
+SEQ_FN = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(C.c_uint8), C.POINTER(C.c_float), C.c_int, C.c_int)
+SEQ_W, SEQ_H = 128, 32
+METHOD_SEGMENT, METHOD_SEQUENCE = 0, 1
 
 
 class Config(C.Structure):
     _fields_ = [("max_width", C.c_int), ("max_height", C.c_int), ("max_candidates", C.c_int),
                 ("min_confidence", C.c_float), ("classify", CLASSIFY_FN), ("classify_user", C.c_void_p),
-                ("now_us", NOW_FN)]
+                ("now_us", NOW_FN), ("method", C.c_int), ("seq", SEQ_FN), ("seq_user", C.c_void_p)]
 
 
 class Result(C.Structure):
@@ -52,9 +55,10 @@ def _lib_path() -> Path:
 
 
 class Lpr:
-    """classifier(chars: np.ndarray[n,32,32] uint8) -> probs np.ndarray[n, num_classes]"""
+    """방식 A: classifier(chars: uint8[n,32,32]) -> probs[n, num_classes]
+    방식 B: seq(plate: uint8[32,128]) -> probs[T, num_classes+1] (마지막 열 = blank)"""
 
-    def __init__(self, classifier):
+    def __init__(self, classifier=None, seq=None):
         self.lib = C.CDLL(str(_lib_path()))
         L = self.lib
         L.lpr_default_config.argtypes = [C.POINTER(Config)]
@@ -63,6 +67,7 @@ class Lpr:
         L.lpr_destroy.argtypes = [C.c_void_p]
         L.lpr_recognize.argtypes = [C.c_void_p, C.POINTER(Image), C.POINTER(Result)]
         L.lpr_last_chars.argtypes = [C.c_void_p, C.POINTER(C.POINTER(C.c_uint8))]
+        L.lpr_last_plate.argtypes = [C.c_void_p, C.POINTER(C.POINTER(C.c_uint8))]
         L.lpr_num_classes.restype = C.c_int
         self.num_classes = L.lpr_num_classes()
         self.classifier = classifier
@@ -77,15 +82,32 @@ class Lpr:
                 print("classify error:", e, file=sys.stderr)
                 return -1
 
+        def _seq(user, plate, probs, max_t, nc1):
+            try:
+                img = np.ctypeslib.as_array(plate, shape=(SEQ_H * SEQ_W,)).reshape(SEQ_H, SEQ_W).copy()
+                p = np.asarray(self.seq(img), dtype=np.float32)
+                T = min(p.shape[0], max_t)
+                p = np.ascontiguousarray(p[:T, :nc1])
+                C.memmove(probs, p.ctypes.data, p.nbytes)
+                return T
+            except Exception as e:  # noqa: BLE001
+                print("seq error:", e, file=sys.stderr)
+                return -1
+
         def _now():
             return int(time.perf_counter_ns() // 1000)
 
+        self.seq = seq
         self._cls = CLASSIFY_FN(_cls)
+        self._seq = SEQ_FN(_seq)
         self._now = NOW_FN(_now)
         cfg = Config()
         L.lpr_default_config(C.byref(cfg))
         cfg.classify = self._cls
         cfg.now_us = self._now
+        if seq is not None:
+            cfg.method = METHOD_SEQUENCE
+            cfg.seq = self._seq
         self.ctx = L.lpr_create(C.byref(cfg))
         if not self.ctx:
             raise RuntimeError("lpr_create 실패")
@@ -105,6 +127,12 @@ class Lpr:
             "t_segment_ms": r.t_segment_us / 1000, "t_classify_ms": r.t_classify_us / 1000,
             "t_total_ms": r.t_total_us / 1000,
         }
+
+    def last_plate(self):
+        p = C.POINTER(C.c_uint8)()
+        if not self.lib.lpr_last_plate(self.ctx, C.byref(p)):
+            return None
+        return np.ctypeslib.as_array(p, shape=(SEQ_H * SEQ_W,)).reshape(SEQ_H, SEQ_W).copy()
 
     def last_chars(self) -> np.ndarray:
         p = C.POINTER(C.c_uint8)()
@@ -128,3 +156,16 @@ class OnnxClassifier:
     def __call__(self, chars: np.ndarray) -> np.ndarray:
         x = (chars.astype(np.float32) / 255.0)[..., None]
         return self.sess.run(None, {self.inp: x})[0]
+
+
+class OnnxSeq:
+    """LPRNet ONNX: 입력 [1,32,128,1] (0~1), 출력 [1,T,C+1] 확률"""
+
+    def __init__(self, path):
+        import onnxruntime as ort
+        self.sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        self.inp = self.sess.get_inputs()[0].name
+
+    def __call__(self, plate: np.ndarray) -> np.ndarray:
+        x = (plate.astype(np.float32) / 255.0)[None, ..., None]
+        return self.sess.run(None, {self.inp: x})[0][0]

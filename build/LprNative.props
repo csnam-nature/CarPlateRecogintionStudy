@@ -7,6 +7,9 @@
     <None Include="$(LprRoot)core\build\Release\lprcore.dll" Condition="Exists('$(LprRoot)core\build\Release\lprcore.dll')" Link="lprcore.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)core/build/liblprcore.so" Condition="Exists('$(LprRoot)core/build/liblprcore.so')" Link="liblprcore.so" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)models\char_cnn.onnx" Link="models\char_cnn.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(LprRoot)models\lprnet.onnx" Condition="Exists('$(LprRoot)models\lprnet.onnx')" Link="models\lprnet.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(LprRoot)models\plate_kr_rtmdet_v4.onnx" Condition="Exists('$(LprRoot)models\plate_kr_rtmdet_v4.onnx')" Link="models\plate_kr_rtmdet_v4.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(LprRoot)models\plate_kr_rtmdet_v4_dyn.onnx" Condition="Exists('$(LprRoot)models\plate_kr_rtmdet_v4_dyn.onnx')" Link="models\plate_kr_rtmdet_v4_dyn.onnx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="LprWarnNative" BeforeTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Windows')) And !Exists('$(LprRoot)core\build\Release\lprcore.dll')">
     <Warning Text="lprcore.dll 이 없습니다. 먼저 build_native.bat 을 실행하세요 (core/README.md)." />
