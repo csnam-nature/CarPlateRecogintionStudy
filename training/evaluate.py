@@ -56,6 +56,8 @@ def main():
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--detector", type=Path, help="kr-plate-detector ONNX (지정 시 NN 검출 → 크롭 → core 인식)")
+    ap.add_argument("--paddle", type=Path, help="방식 D: PaddleOCR 한국어 rec.onnx (위치는 --model 방식 B 또는 --detector로 찾음)")
+    ap.add_argument("--paddle-dict", type=Path, help="PaddleOCR dict.txt")
     ap.add_argument("--det-size", default="960x960", help="검출 입력 WxH. 960x960(원본) 또는 640x480(입력 해상도, 동적 ONNX 필요)")
     a = ap.parse_args()
     det = None
@@ -69,6 +71,12 @@ def main():
         if (dw, dh) != (960, 960):
             det.preprocess = make_preprocess(dw, dh)
     det_ts, det_hit = [], 0
+    pad = None
+    if a.paddle:
+        import time
+        from paddle_rec import PaddleRec, crop_box
+        pad = PaddleRec(a.paddle, a.paddle_dict)
+        pad_ts = []
     if "lprnet" in a.model.name:
         lpr = Lpr(seq=OnnxSeq(a.model))
     elif a.model.suffix == ".bin":  # 방식 C: HOG + SVM (딥러닝 없음)
@@ -97,6 +105,16 @@ def main():
         r = lpr.recognize(img)
         if det is not None:
             r["t_total_ms"] += det_ts[-1]
+        if pad is not None:
+            # 방식 D: 찾은 번호판 영역(없으면 전체)을 PaddleOCR로 읽는다
+            t0 = time.perf_counter()
+            px, py, pw, ph = r["plate"]
+            crop = crop_box(img, px, py, pw, ph) if pw > 0 else img
+            text, conf, raw = pad.read_plate(crop)
+            pt = (time.perf_counter() - t0) * 1000
+            pad_ts.append(pt)
+            r.update(found=bool(text), text=text or raw, confidence=conf, t_classify_ms=pt)
+            r["t_total_ms"] += pt
         ok = r["found"] and r["text"] == gt
         n_ok += ok
         n_found += r["found"]
@@ -111,6 +129,8 @@ def main():
     n = len(files)
     print(f"images {n}  exact {n_ok} ({100*n_ok/max(n,1):.1f}%)  found {n_found}  "
           f"avg {np.mean(ts):.2f} ms  p95 {np.percentile(ts,95):.2f} ms")
+    if pad is not None:
+        print(f"PaddleOCR 평균 {np.mean(pad_ts):.1f} ms (총 시간에 포함)")
     if det is not None:
         print(f"NN 검출: 검출 {det_hit}/{n}  평균 {np.mean(det_ts):.1f} ms (총 시간에 포함)")
     if ev_n:

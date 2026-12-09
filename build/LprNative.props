@@ -8,6 +8,8 @@
     <None Include="$(LprRoot)core/build/liblprcore.so" Condition="Exists('$(LprRoot)core/build/liblprcore.so')" Link="liblprcore.so" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)models\char_cnn.onnx" Link="models\char_cnn.onnx" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)models\char_hog_svm.bin" Condition="Exists('$(LprRoot)models\char_hog_svm.bin')" Link="models\char_hog_svm.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(LprRoot)models\paddle_korean_rec.onnx" Condition="Exists('$(LprRoot)models\paddle_korean_rec.onnx')" Link="models\paddle_korean_rec.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(LprRoot)models\paddle_korean_dict.txt" Condition="Exists('$(LprRoot)models\paddle_korean_dict.txt')" Link="models\paddle_korean_dict.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)models\lprnet.onnx" Condition="Exists('$(LprRoot)models\lprnet.onnx')" Link="models\lprnet.onnx" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)models\plate_kr_rtmdet_v4.onnx" Condition="Exists('$(LprRoot)models\plate_kr_rtmdet_v4.onnx')" Link="models\plate_kr_rtmdet_v4.onnx" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(LprRoot)models\plate_kr_rtmdet_v4_dyn.onnx" Condition="Exists('$(LprRoot)models\plate_kr_rtmdet_v4_dyn.onnx')" Link="models\plate_kr_rtmdet_v4_dyn.onnx" CopyToOutputDirectory="PreserveNewest" />
