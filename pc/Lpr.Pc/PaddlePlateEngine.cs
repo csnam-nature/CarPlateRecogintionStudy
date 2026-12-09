@@ -16,6 +16,7 @@ public sealed class OnnxPaddleRecognizer : IDisposable
     private readonly InferenceSession _session;
     private readonly string _inputName;
     private readonly string[] _chars;
+    private int[] _allowed;
 
     public int MaxWidth { get; set; } = 320;
 
@@ -25,6 +26,17 @@ public sealed class OnnxPaddleRecognizer : IDisposable
         _inputName = _session.InputMetadata.Keys.First();
         var dict = File.ReadAllLines(dictPath, Encoding.UTF8);
         _chars = new[] { "" }.Concat(dict).Append(" ").ToArray();
+        _allowed = Enumerable.Range(0, _chars.Length).ToArray();
+    }
+
+    /// <summary>
+    /// 디코딩 후보를 blank + 주어진 글자로 제한한다. 범용 OCR이라 번호판 '가'를 '기'나 '3'으로 읽는 일이 많아
+    /// 숫자와 번호판 한글만 허용한다.
+    /// </summary>
+    public void RestrictTo(ISet<char> allowedChars)
+    {
+        _allowed = new[] { 0 }.Concat(Enumerable.Range(1, _chars.Length - 1)
+            .Where(i => _chars[i].Length == 1 && allowedChars.Contains(_chars[i][0]))).ToArray();
     }
 
     /// <summary>BGR24 영역을 읽어 (원문, 평균 확률)</summary>
@@ -66,9 +78,13 @@ public sealed class OnnxPaddleRecognizer : IDisposable
         for (int i = 0; i < t; i++)
         {
             int best = 0;
-            float bp = p[0, i, 0];
-            for (int k = 1; k < nc; k++)
-                if (p[0, i, k] > bp) { bp = p[0, i, k]; best = k; }
+            float bp = float.MinValue;
+            foreach (int k in _allowed)
+            {
+                if (k >= nc) continue;
+                float v = p[0, i, k];
+                if (v > bp) { bp = v; best = k; }
+            }
             if (best != prev && best != 0 && best < _chars.Length)
             {
                 sb.Append(_chars[best]);
@@ -105,6 +121,7 @@ public sealed class PaddlePlateEngine : IDisposable
             var s = System.Runtime.InteropServices.Marshal.PtrToStringUTF8(NativeMethods.lpr_class_label(i));
             if (!string.IsNullOrEmpty(s)) _allowed.Add(s[0]);
         }
+        _paddle.RestrictTo(_allowed);
     }
 
     public int MaxWidth => _locator.MaxWidth;
@@ -118,9 +135,10 @@ public sealed class PaddlePlateEngine : IDisposable
         var loc = _locator.RecognizeBgr(data, width, height, stride);
         var plate = loc.Plate;
         if (plate.Width <= 0 || plate.Height <= 0) plate = new Rectangle(0, 0, width, height);
-        // 여백
-        int px = plate.Width * 6 / 100, py = plate.Height * 15 / 100;
-        var roi = Rectangle.Intersect(new Rectangle(plate.X - px, plate.Y - py, plate.Width + 2 * px, plate.Height + 2 * py),
+        // lpr-core 번호판 영역에는 좌우 w/8, 상하 h/5 여백이 들어 있어 조금 줄여 글자 줄만 남긴다
+        // (실사진 55장: 그대로 26장 → 줄이면 40장 정답, training/paddle_rec.py 와 동일)
+        int px = plate.Width * 10 / 100, py = plate.Height * 20 / 100;
+        var roi = Rectangle.Intersect(new Rectangle(plate.X + px, plate.Y + py, plate.Width - 2 * px, plate.Height - 2 * py),
             new Rectangle(0, 0, width, height));
         if (roi.Width < 8 || roi.Height < 8) roi = new Rectangle(0, 0, width, height);
 

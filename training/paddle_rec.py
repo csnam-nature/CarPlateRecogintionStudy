@@ -27,6 +27,9 @@ class PaddleRec:
         chars = [l.rstrip("\r\n") for l in open(dict_path, encoding="utf-8")]
         self.chars = ["<blank>"] + chars + [" "]
         self.max_w = max_w
+        # 번호판 글자(숫자 + 번호판 한글 40자)와 blank만 허용하는 제한 디코딩.
+        # 범용 OCR이라 '가'를 '기'나 '3'으로 읽는 경우가 많아, 후보를 번호판 글자로 좁힌다.
+        self.allowed = np.array([0] + [i for i, c in enumerate(self.chars) if c in ALLOWED], np.int64)
 
     def read(self, crop_bgr: np.ndarray) -> tuple[str, float]:
         """크롭 → (원문, 평균 확률)"""
@@ -36,7 +39,8 @@ class PaddleRec:
         im = (im / 255.0 - 0.5) / 0.5
         x = im.transpose(2, 0, 1)[None]
         p = self.sess.run(None, {self.inp: x})[0][0]  # [T, C]
-        idx, prob = p.argmax(1), p.max(1)
+        sub = p[:, self.allowed]
+        idx, prob = self.allowed[sub.argmax(1)], sub.max(1)
         out, ps, prev = [], [], -1
         for i, k in enumerate(idx):
             if k != prev and k != 0 and k < len(self.chars):
@@ -53,7 +57,9 @@ class PaddleRec:
         return (m.group(0) if m else ""), conf, raw
 
 
-def crop_box(img, x, y, w, h, padx=0.06, pady=0.15):
+def crop_box(img, x, y, w, h, padx=-0.10, pady=-0.20):
+    """lpr-core의 번호판 영역은 좌우 w/8, 상하 h/5 여백을 포함하므로 조금 줄여서 글자 줄만 남긴다
+    (실사진 55장: 여백 0 → 26장, -10%/-20% → 40장 정답)"""
     H, W = img.shape[:2]
     x0, y0 = max(0, int(x - w * padx)), max(0, int(y - h * pady))
     x1, y1 = min(W, int(x + w * (1 + padx))), min(H, int(y + h * (1 + pady)))
