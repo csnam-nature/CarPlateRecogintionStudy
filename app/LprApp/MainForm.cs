@@ -15,6 +15,8 @@ public sealed class MainForm : Form
     // 상단 도구
     private readonly ComboBox _inputCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
     private readonly ComboBox _methodCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
+    private readonly ComboBox _moduleCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+    private readonly TextBox _espHost = new() { Width = 120, Text = "192.168.4.1" };
     private readonly ComboBox _detCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
     private readonly NumericUpDown _camIndex = new() { Minimum = 0, Maximum = 9, Width = 45 };
     private readonly TextBox _folderBox = new() { Width = 260 };
@@ -63,7 +65,11 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("맑은 고딕", 9);
 
-        _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라" });
+        _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라", "ESP32 카메라" });
+        _moduleCombo.Items.AddRange(new object[] { "PC CPU", "ESP32 (Wi-Fi)" });
+        _moduleCombo.SelectedIndex = 0;
+        _moduleCombo.SelectedIndexChanged += (_, _) => { _recognizer?.Dispose(); _recognizer = null; UpdateInputUi(); };
+        _espHost.TextChanged += (_, _) => { _recognizer?.Dispose(); _recognizer = null; };
         _inputCombo.SelectedIndex = 0;
         _inputCombo.SelectedIndexChanged += (_, _) => UpdateInputUi();
         _methodCombo.Items.AddRange(new object[] { "A: 분할+CNN", "B: LPRNet", "C: HOG+SVM (비딥러닝)", "D: PaddleOCR (PC 전용)" });
@@ -81,9 +87,8 @@ public sealed class MainForm : Form
         _list.SelectedIndexChanged += (_, _) => ShowSelectedRow();
 
         // 상단: [설정] 그룹(2줄) + [실행] 그룹(버튼)
-        var row1 = Row(Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo,
-            Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn);
-        var row2 = Row(Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand, _saveBtn);
+        var row1 = Row(Lbl("모듈"), _moduleCombo, Lbl("ESP32 주소"), _espHost, Lbl("방식"), _methodCombo, Lbl("검출"), _detCombo, Lbl("입력"), _inputCombo);
+        var row2 = Row(Lbl("카메라"), _camIndex, Lbl("폴더"), _folderBox, _browseBtn, Lbl("간격(ms)"), _intervalMs, Lbl("카메라 확정(연속 프레임)"), _stableN, _showCand, _saveBtn);
         var settingsRows = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         settingsRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         settingsRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
@@ -139,7 +144,7 @@ public sealed class MainForm : Form
         foreach (var (name, w) in new[]
                  {
                      ("#", 45), ("파일", 210), ("정답", 95), ("인식", 95), ("일치", 45), ("신뢰도", 60), ("전기차", 55),
-                     ("전처리", 60), ("검출", 60), ("분할", 60), ("분류", 60), ("전체(ms)", 70),
+                     ("전처리", 60), ("검출", 60), ("분할", 60), ("분류", 60), ("전체(ms)", 70), ("디코딩", 60), ("왕복(ms)", 70),
                  })
             _list.Columns.Add(name, w);
 
@@ -180,6 +185,8 @@ public sealed class MainForm : Form
         _intervalMs.Value = Math.Clamp(st.IntervalMs, (int)_intervalMs.Minimum, (int)_intervalMs.Maximum);
         _stableN.Value = Math.Clamp(st.StableFrames, (int)_stableN.Minimum, (int)_stableN.Maximum);
         _showCand.Checked = st.ShowCandidates;
+        _moduleCombo.SelectedIndex = Clamp(st.Module, _moduleCombo.Items.Count - 1);
+        if (!string.IsNullOrWhiteSpace(st.Esp32Host)) _espHost.Text = st.Esp32Host;
         UpdateInputUi();
     }
 
@@ -195,6 +202,8 @@ public sealed class MainForm : Form
             IntervalMs = (int)_intervalMs.Value,
             StableFrames = (int)_stableN.Value,
             ShowCandidates = _showCand.Checked,
+            Module = _moduleCombo.SelectedIndex,
+            Esp32Host = _espHost.Text.Trim(),
         };
         try
         {
@@ -217,11 +226,14 @@ public sealed class MainForm : Form
     private static Label Lbl(string t) => new() { Text = t, AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
 
     private bool IsFolderMode => _inputCombo.SelectedIndex == 0;
+    private bool IsEsp32 => _moduleCombo.SelectedIndex == 1;
 
     private void UpdateInputUi()
     {
         _folderBox.Enabled = _browseBtn.Enabled = _intervalMs.Enabled = IsFolderMode;
-        _camIndex.Enabled = !IsFolderMode;
+        _camIndex.Enabled = _inputCombo.SelectedIndex == 1;
+        _espHost.Enabled = IsEsp32;
+        _detCombo.Enabled = !IsEsp32;
     }
 
     private void BrowseFolder()
@@ -235,7 +247,9 @@ public sealed class MainForm : Form
     {
         if (_recognizer != null) return _recognizer;
         var method = (RecognitionMethod)_methodCombo.SelectedIndex;
-        _recognizer = new PcRecognizer(method, _detCombo.SelectedIndex == 1);
+        _recognizer = IsEsp32
+            ? new Esp32Recognizer(_espHost.Text, method)
+            : new PcRecognizer(method, _detCombo.SelectedIndex == 1);
         return _recognizer;
     }
 
@@ -245,7 +259,13 @@ public sealed class MainForm : Form
         try
         {
             var rec = GetRecognizer();
-            source = IsFolderMode ? new FolderSource(_folderBox.Text) : new CameraSource((int)_camIndex.Value);
+            source = _inputCombo.SelectedIndex switch
+            {
+                0 => new FolderSource(_folderBox.Text),
+                1 => new CameraSource((int)_camIndex.Value),
+                _ => rec is Esp32Recognizer esp ? new Esp32CameraSource(esp)
+                    : throw new InvalidOperationException("ESP32 카메라 입력은 모듈을 'ESP32 (Wi-Fi)'로 고른 뒤 사용하세요"),
+            };
             _statusText.Text = $"{source.Name} → {rec.Name}";
         }
         catch (Exception ex)
@@ -258,6 +278,8 @@ public sealed class MainForm : Form
         _stopBtn.Enabled = true;
         _inputCombo.Enabled = false;
         _methodCombo.Enabled = false;
+        _moduleCombo.Enabled = false;
+        _espHost.Enabled = false;
         _detCombo.Enabled = false;
         var cts = new CancellationTokenSource();
         _cts = cts;
@@ -284,7 +306,8 @@ public sealed class MainForm : Form
         _stopBtn.Enabled = false;
         _inputCombo.Enabled = true;
         _methodCombo.Enabled = true;
-        _detCombo.Enabled = true;
+        _moduleCombo.Enabled = true;
+        UpdateInputUi();
         _statusText.Text = (completed ? "완료: " : "정지: ") + _run.Summary();
         FitColumns();
     }
@@ -303,7 +326,17 @@ public sealed class MainForm : Form
         {
             while (!token.IsCancellationRequested)
             {
-                if (!source.TryRead(out var raw, out var file))
+                Mat raw;
+                string? file;
+                bool got;
+                try { got = source.TryRead(out raw, out file); }
+                catch (Exception ex)
+                {
+                    BeginInvoke(() => _statusText.Text = "입력 오류: " + ex.Message);
+                    token.WaitHandle.WaitOne(1000);
+                    continue;
+                }
+                if (!got)
                 {
                     if (source.IsFinite) break;
                     Thread.Sleep(10);
@@ -313,7 +346,7 @@ public sealed class MainForm : Form
                 using (var img = ImageUtil.FitTo(raw, rec.MaxWidth, rec.MaxHeight))
                 {
                     LprResult r;
-                    try { r = rec.Recognize(img); }
+                    try { r = source is IPrecomputedSource pre && pre.LastResult != null ? pre.LastResult : rec.Recognize(img); }
                     catch (Exception ex)
                     {
                         BeginInvoke(() => _statusText.Text = "인식 오류: " + ex.Message);
@@ -405,6 +438,7 @@ public sealed class MainForm : Form
                 truth, r.Found ? r.Text : "", truth.Length == 0 ? "" : (match ? "O" : "X"),
                 r.Confidence.ToString("F2"), r.IsEv ? "예" : "", r.PreprocessMs.ToString("F2"), r.DetectMs.ToString("F2"),
                 r.SegmentMs.ToString("F2"), r.ClassifyMs.ToString("F2"), r.TotalMs.ToString("F2"),
+                r.DecodeMs > 0 ? r.DecodeMs.ToString("F2") : "", r.RoundTripMs > 0 ? r.RoundTripMs.ToString("F2") : "",
             });
             if (truth.Length > 0 && !match) item.ForeColor = Color.Red;
             // 끝나거나 정지한 뒤 목록에서 골라 다시 보기 위한 정보 (카메라는 원본 프레임 보관)
@@ -507,6 +541,8 @@ public sealed class MainForm : Form
             sb.AppendLine($"분할     {r.SegmentMs,7:F2}");
             sb.AppendLine($"분류     {r.ClassifyMs,7:F2}");
             sb.AppendLine($"전체     {r.TotalMs,7:F2}");
+            if (r.DecodeMs > 0) sb.AppendLine($"JPEG디코딩 {r.DecodeMs,5:F2}  (장치 안, 전체에 미포함)");
+            if (r.RoundTripMs > 0) sb.AppendLine($"왕복     {r.RoundTripMs,7:F2}  (전송+디코딩+인식)");
             sb.AppendLine($"FPS      {fps,7:F1}");
             sb.AppendLine();
         }

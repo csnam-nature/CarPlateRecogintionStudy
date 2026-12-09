@@ -13,3 +13,8 @@ dataset/synth_test/
 *.weights.h5
 models/plate_kr_rtmdet_v4*.onnx
 models/paddle_korean_*
+esp32/firmware/build*/
+esp32/firmware/sdkconfig
+esp32/firmware/sdkconfig.old
+esp32/firmware/managed_components/
+esp32/firmware/dependencies.lock
