@@ -120,6 +120,11 @@ dotnet build LprStudy.sln -c Release
 - 파일명에 번호가 있으면(예: `0001_123가4567.jpg`) 정답과 자동 비교
 - 콘솔 측정: `dotnet pc\Lpr.Pc.Cli\bin\Release\net8.0\lpr-bench.dll <폴더> [모델] [결과.csv] [--det=검출기.onnx]`
 
+## ESP32 모듈 (3단계)
+
+ESP32-CAM / ESP32-S3-CAM 펌웨어(방식 A/B/C, Wi-Fi HTTP API)와 빌드·플래시 방법은 [esp32/README.md](esp32/README.md).
+PC 앱에서 모듈을 `ESP32 (Wi-Fi)`로 고르면 같은 사진으로 PC와 성능을 비교할 수 있다.
+
 ## 학습 (Python)
 
 ```bash

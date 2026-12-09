@@ -31,7 +31,14 @@ public sealed record LprResult(
     double DetectMs,
     double SegmentMs,
     double ClassifyMs,
-    double TotalMs);
+    double TotalMs)
+{
+    /// <summary>JPEG 디코딩 시간 (ESP32 모듈, 장치 안에서 측정)</summary>
+    public double DecodeMs { get; init; }
+
+    /// <summary>PC에서 잰 요청~응답 전체 시간 (ESP32 모듈: 전송 + 디코딩 + 인식)</summary>
+    public double RoundTripMs { get; init; }
+}
 
 /// <summary>
 /// PC CPU 번호판 인식 모듈. lpr-core(C, ESP32와 같은 코드) + ONNX Runtime 글자 분류기.

@@ -1,0 +1,49 @@
+menu "LPR 번호판 인식 설정"
+
+    config LPR_WIFI_SSID
+        string "Wi-Fi SSID (비우면 AP 모드)"
+        default ""
+        help
+            공유기에 접속할 SSID. 비워 두거나 접속에 실패하면 ESP32가 직접 AP(LPR-ESP32)를 연다.
+
+    config LPR_WIFI_PASSWORD
+        string "Wi-Fi 비밀번호"
+        default ""
+
+    config LPR_AP_PASSWORD
+        string "AP 모드 비밀번호 (8자 이상, 비우면 개방)"
+        default "lpr12345"
+
+    choice LPR_BOARD
+        prompt "카메라 보드 핀 배치"
+        default LPR_BOARD_AI_THINKER if IDF_TARGET_ESP32
+        default LPR_BOARD_S3_EYE if IDF_TARGET_ESP32S3
+
+        config LPR_BOARD_AI_THINKER
+            bool "AI-Thinker ESP32-CAM"
+            depends on IDF_TARGET_ESP32
+        config LPR_BOARD_S3_EYE
+            bool "ESP32-S3-CAM (Freenove ESP32-S3 WROOM CAM / ESP32-S3-EYE 핀)"
+            depends on IDF_TARGET_ESP32S3
+        config LPR_BOARD_NONE
+            bool "카메라 없음 (JPEG 업로드만)"
+    endchoice
+
+    choice LPR_DEFAULT_METHOD
+        prompt "기본 인식 방식"
+        default LPR_METHOD_B
+        config LPR_METHOD_A
+            bool "A: 분할 + 글자 CNN (TFLM)"
+        config LPR_METHOD_B
+            bool "B: LPRNet (TFLM)"
+        config LPR_METHOD_C
+            bool "C: 분할 + HOG+SVM (딥러닝 없음)"
+    endchoice
+
+    config LPR_TFLM_ARENA_KB
+        int "TFLM 작업 메모리 (KB)"
+        default 224
+        help
+            모델 추론용 메모리. 부족하면 부팅 로그에 오류가 나온다. 내부 RAM이 모자라면 PSRAM에 잡는다.
+
+endmenu
