@@ -90,6 +90,9 @@ dotnet build LprStudy.sln -c Release
 .\app\LprApp\bin\Release\net8.0-windows\LprApp.exe
 ```
 
+> **Release 구성으로 빌드·실행하세요.** Visual Studio에서는 상단 구성 목록을 `Release`로 고릅니다
+> (`Debug`로 실행하면 `bin\Debug` 폴더의 예전 파일이 실행될 수 있습니다). 실행 파일은 `bin\Release\...` 아래에 있습니다.
+>
 > **코드를 새로 받을 때마다 `.\build_native.bat`을 먼저 실행하세요.** C 코어(lprcore.dll)는 dotnet build로 다시
 > 빌드되지 않습니다. 예전 dll이 남아 있으면 앱이 "lprcore 네이티브 라이브러리 버전이 다릅니다" 오류를 띄웁니다.
 > PowerShell에서는 앞에 `.\`를 붙여야 실행됩니다 (명령 프롬프트 cmd에서는 `build_native.bat`).
