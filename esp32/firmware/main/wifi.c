@@ -1,4 +1,5 @@
 /* Wi-Fi: 설정된 공유기(STA)에 접속, 실패하거나 SSID가 비어 있으면 AP(LPR-ESP32) 모드 */
+#include <stdbool.h>
 #include <string.h>
 #include "app.h"
 #include "esp_event.h"
@@ -13,6 +14,7 @@ static const char *TAG = "wifi";
 static EventGroupHandle_t s_ev;
 static char s_ip[20] = "192.168.4.1";
 static int s_retry;
+static bool s_online_once; /* 한 번이라도 접속했으면 이후 끊김은 계속 재접속 */
 #define GOT_IP BIT0
 #define FAILED BIT1
 
@@ -21,12 +23,20 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (s_retry++ < 5) esp_wifi_connect();
-        else xEventGroupSetBits(s_ev, FAILED);
+        if (s_online_once) {
+            /* 운용 중 끊김: 공유기가 돌아올 때까지 계속 재시도 (드라이버가 시도마다 수 초 대기) */
+            ESP_LOGW(TAG, "공유기 연결 끊김 → 재접속 시도");
+            esp_wifi_connect();
+        } else if (s_retry++ < 5) {
+            esp_wifi_connect();
+        } else {
+            xEventGroupSetBits(s_ev, FAILED);
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
         snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&e->ip_info.ip));
         s_retry = 0;
+        s_online_once = true;
         xEventGroupSetBits(s_ev, GOT_IP);
     }
 }

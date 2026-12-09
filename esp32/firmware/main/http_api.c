@@ -84,10 +84,18 @@ static esp_err_t h_recognize(httpd_req_t *req)
     }
     int64_t t0 = esp_timer_get_time();
     size_t got = 0;
+    int timeouts = 0;
     while (got < req->content_len) {
         int r = httpd_req_recv(req, (char *)s_jpg + got, req->content_len - got);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts >= 3) { /* 본문이 멈춘 업로드가 서버를 붙잡지 않도록 (약 30초 한도) */
+                httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "upload timeout");
+                return ESP_FAIL;
+            }
+            continue;
+        }
         if (r <= 0) return ESP_FAIL;
+        timeouts = 0;
         got += r;
     }
     s_jpg_len = got;
