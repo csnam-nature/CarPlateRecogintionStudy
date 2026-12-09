@@ -56,6 +56,25 @@ HOG(경사 방향 히스토그램, 324차원)와 8×8 축소 밝기(64차원)를
 
 A와 C의 정확도는 거의 같다. 둘 다 글자 분할 단계에서 주로 틀리기 때문이다.
 
+### 방식 D (PaddleOCR 한국어, PC 전용)
+
+번호판 위치는 lpr-core(방식 B 경로, 또는 NN 검출기)로 찾고, 글자는 PaddleOCR의 한국어 인식 모델
+(PP-OCRv5 korean mobile rec, **Apache-2.0**, 13MB)로 읽는다. 실제 한국어 글자로 학습한 범용 OCR이라
+서체 차이에 강하다. 두 가지를 조정했다.
+- 디코딩 후보를 숫자와 번호판 한글 40자로 제한 (범용 OCR이 '가'를 '기'·'3'으로 읽는 문제)
+- lpr-core 번호판 영역에서 좌우 10%·상하 20%를 잘라 글자 줄만 넣기 (55장 중 26장 → 40장)
+
+모델 받기: [paddleocr-onnx](https://huggingface.co/monkt/paddleocr-onnx/tree/main/languages/korean)의
+`rec.onnx`, `dict.txt` → `models/paddle_korean_rec.onnx`, `models/paddle_korean_dict.txt` 로 이름을 바꿔 둔다
+(용량 때문에 저장소에는 넣지 않음).
+
+| 실사진 55장 | 고전 CV 검출 | NN 검출 |
+|---|---|---|
+| B LPRNet | 60.0% | 63.6% |
+| **D PaddleOCR** | **72.7%** (C# 70.9%) | **80.0%** |
+
+처리시간은 1장 약 10~20ms (NN 검출 사용 시 +50ms, 클라우드 CPU 기준).
+
 ### NN 번호판 검출기 (PC 전용, 선택)
 
 공개 모델 [kr-plate-detector](https://huggingface.co/miraclenote78/kr-plate-detector)
@@ -119,6 +138,9 @@ python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx
 # 방식 C (HOG+SVM, 딥러닝 없음)
 python train_hog_svm.py --data ../dataset/chars.npz
 python evaluate.py --images ../dataset/synth_test --model ../models/char_hog_svm.bin
+# 방식 D (PaddleOCR 한국어, 위치는 --model 의 방식 B로 찾음)
+python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx \
+    --paddle ../models/paddle_korean_rec.onnx --paddle-dict ../models/paddle_korean_dict.txt
 # NN 검출기와 비교
 python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx \
     --detector ../models/plate_kr_rtmdet_v4_dyn.onnx --det-size 640x480
@@ -136,5 +158,5 @@ AI Hub 데이터를 받으면 `build_char_dataset.py --real <폴더>`로 실제 
 ## 라이선스 정책
 
 상용화를 전제로 MIT / Apache 2.0 / BSD 계열만 사용한다 (ONNX Runtime MIT, OpenCvSharp Apache 2.0,
-TensorFlow Apache 2.0, kr-plate-detector Apache 2.0). AGPL(Ultralytics YOLO, esp-detection)은 사용하지 않는다.
+TensorFlow Apache 2.0, kr-plate-detector Apache 2.0, PaddleOCR 한국어 모델 Apache 2.0). AGPL(Ultralytics YOLO, esp-detection)은 사용하지 않는다.
 나눔 글꼴(OFL)은 학습 데이터 생성에만 쓰고 제품에 포함하지 않는다.

@@ -66,7 +66,7 @@ public sealed class MainForm : Form
         _inputCombo.Items.AddRange(new object[] { "JPEG 폴더", "PC 카메라" });
         _inputCombo.SelectedIndex = 0;
         _inputCombo.SelectedIndexChanged += (_, _) => UpdateInputUi();
-        _methodCombo.Items.AddRange(new object[] { "A: 분할+CNN", "B: LPRNet", "C: HOG+SVM (비딥러닝)" });
+        _methodCombo.Items.AddRange(new object[] { "A: 분할+CNN", "B: LPRNet", "C: HOG+SVM (비딥러닝)", "D: PaddleOCR (PC 전용)" });
         _methodCombo.SelectedIndex = File.Exists(Path.Combine(AppContext.BaseDirectory, "models", "lprnet.onnx")) ? 1 : 0;
         _methodCombo.SelectedIndexChanged += (_, _) => { _recognizer?.Dispose(); _recognizer = null; };
         _detCombo.Items.AddRange(new object[] { "고전 CV", "NN (kr-plate)" });

@@ -98,7 +98,14 @@ public interface IRecognizer : IDisposable
 
 public sealed class PcRecognizer : IRecognizer
 {
-    private readonly LprEngine _engine;
+    private readonly LprEngine? _engine;
+    private readonly PaddlePlateEngine? _paddle;
+    private readonly RecognitionMethod _method;
+    private readonly bool _nn;
+    private readonly string _detInput;
+
+    public const string PaddleModel = "paddle_korean_rec.onnx";
+    public const string PaddleDict = "paddle_korean_dict.txt";
 
     /// <summary>NN 검출기 모델 파일 (models/ 폴더, 동적 입력 모델 우선)</summary>
     public static string? FindDetector()
@@ -111,38 +118,60 @@ public sealed class PcRecognizer : IRecognizer
 
     public PcRecognizer(RecognitionMethod method, bool nnDetector = false)
     {
+        string dir = Path.Combine(AppContext.BaseDirectory, "models");
+        string? det = null;
+        if (nnDetector)
+            det = FindDetector() ?? throw new FileNotFoundException(
+                "NN 검출기 모델이 없습니다. models/plate_kr_rtmdet_v4.onnx 를 받아 두세요 (README의 'NN 번호판 검출기' 참고).");
+        _method = method;
+        if (method == RecognitionMethod.PaddleOcr)
+        {
+            string rec = Path.Combine(dir, PaddleModel), dict = Path.Combine(dir, PaddleDict);
+            if (!File.Exists(rec) || !File.Exists(dict))
+                throw new FileNotFoundException(
+                    $"방식 D 모델이 없습니다. models/{PaddleModel}, models/{PaddleDict} 를 받아 두세요 (README의 '방식 D' 참고).");
+            _paddle = new PaddlePlateEngine(Path.Combine(dir, "lprnet.onnx"), rec, dict, detectorPath: det);
+            _nn = _paddle.UsesNnDetector;
+            _detInput = _paddle.DetectorInput;
+            return;
+        }
         string model = method switch
         {
             RecognitionMethod.Sequence => "lprnet.onnx",
             RecognitionMethod.HogSvm => "char_hog_svm.bin",
             _ => "char_cnn.onnx",
         };
-        string? det = null;
-        if (nnDetector)
-            det = FindDetector() ?? throw new FileNotFoundException(
-                "NN 검출기 모델이 없습니다. models/plate_kr_rtmdet_v4.onnx 를 받아 두세요 (README의 'NN 번호판 검출기' 참고).");
-        _engine = new LprEngine(Path.Combine(AppContext.BaseDirectory, "models", model), method, detectorPath: det);
+        _engine = new LprEngine(Path.Combine(dir, model), method, detectorPath: det);
+        _nn = _engine.UsesNnDetector;
+        _detInput = _engine.DetectorInput;
     }
 
     public string Name => $"{LprEngine.ModuleName} (lpr-core {LprEngine.CoreVersion}, " +
-                          (_engine.Method switch
+                          (_method switch
                           {
                               RecognitionMethod.Sequence => "방식 B: LPRNet",
                               RecognitionMethod.HogSvm => "방식 C: HOG+SVM",
+                              RecognitionMethod.PaddleOcr => "방식 D: PaddleOCR 한국어",
                               _ => "방식 A: 분할+CNN",
                           }) +
-                          (_engine.UsesNnDetector ? $", NN 검출 {_engine.DetectorInput})" : ", 고전 CV 검출)");
-    public int MaxWidth => _engine.MaxWidth;
-    public int MaxHeight => _engine.MaxHeight;
+                          (_nn ? $", NN 검출 {_detInput})" : ", 고전 CV 검출)");
+    public int MaxWidth => _engine?.MaxWidth ?? _paddle!.MaxWidth;
+    public int MaxHeight => _engine?.MaxHeight ?? _paddle!.MaxHeight;
 
     public LprResult Recognize(Mat bgr)
     {
         using var cont = bgr.IsContinuous() ? null : bgr.Clone();
         var m = cont ?? bgr;
-        return _engine.RecognizeBgr(m.Data, m.Width, m.Height, (int)m.Step());
+        return _engine != null
+            ? _engine.RecognizeBgr(m.Data, m.Width, m.Height, (int)m.Step())
+            : _paddle!.RecognizeBgr(m.Data, m.Width, m.Height, (int)m.Step());
     }
 
-    public void Dispose() => _engine.Dispose();
+    public void Dispose()
+    {
+        _engine?.Dispose();
+        _paddle?.Dispose();
+    }
 }
 
 public static class ImageUtil

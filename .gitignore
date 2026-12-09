@@ -12,3 +12,4 @@ dataset/*.npz
 dataset/synth_test/
 *.weights.h5
 models/plate_kr_rtmdet_v4*.onnx
+models/paddle_korean_*
