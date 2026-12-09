@@ -105,4 +105,17 @@ internal static unsafe class NativeMethods
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr lpr_version();
+
+    // 방식 C: HOG + 선형 SVM (딥러닝 없음)
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr lpr_hog_load_mem(byte[] data, UIntPtr size);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void lpr_hog_free(IntPtr model);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int lpr_hog_num_classes(IntPtr model);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern unsafe int lpr_hog_classify(IntPtr model, byte* chars, int n, float* probs, int numClasses);
 }

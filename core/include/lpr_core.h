@@ -28,7 +28,7 @@ extern "C" {
 #define LPR_API
 #endif
 
-#define LPR_VERSION "0.2.0"
+#define LPR_VERSION "0.3.0"
 
 /* 글자 분류기 입력 크기 (흑백, 0~255, 글자=흰색 255, 배경=검정 0) */
 #define LPR_CHAR_SIZE 32
@@ -140,6 +140,21 @@ LPR_API const char *lpr_version(void);
 typedef void *(*lpr_malloc_fn)(size_t size);
 typedef void (*lpr_free_fn)(void *p);
 LPR_API void lpr_set_allocator(lpr_malloc_fn m, lpr_free_fn f);
+
+/* ---- 방식 C: 딥러닝 없는 글자 분류기 (HOG 특징 + 선형 SVM, lpr_hog.c) ----
+   방식 A와 같은 분할 경로를 쓰고 분류만 바꾼다. 사용 예:
+     lpr_hog_model *m = lpr_hog_load_file("models/char_hog_svm.bin");
+     cfg.method = LPR_METHOD_SEGMENT; cfg.classify = lpr_hog_classify; cfg.classify_user = m; */
+typedef struct lpr_hog_model lpr_hog_model;
+LPR_API lpr_hog_model *lpr_hog_load_mem(const void *data, size_t size);
+LPR_API lpr_hog_model *lpr_hog_load_file(const char *path);
+LPR_API void lpr_hog_free(lpr_hog_model *m);
+LPR_API int lpr_hog_num_classes(const lpr_hog_model *m);
+LPR_API int lpr_hog_feature_dim(void);
+/* 32x32 글자 1장 → 특징 lpr_hog_feature_dim()개 (학습 스크립트와 결과 비교용) */
+LPR_API void lpr_hog_features(const uint8_t *img, float *features);
+/* lpr_classify_fn 과 같은 형식. user = lpr_hog_model* */
+LPR_API int lpr_hog_classify(void *user, const uint8_t *chars, int n, float *probs, int num_classes);
 
 #ifdef __cplusplus
 }

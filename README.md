@@ -41,6 +41,21 @@ lpr-core(C)가 하므로 PC·ESP32에서 같다. 글자 분할이 없어 테두�
 
 모든 단계의 처리시간(마이크로초)을 결과에 담아 플랫폼 간 비교에 쓴다.
 
+### 방식 C (HOG + SVM, 딥러닝 없음)
+
+방식 A와 같은 글자 분할을 쓰고, 글자 분류만 고전 머신러닝으로 바꾼다. 32×32 글자에서
+HOG(경사 방향 히스토그램, 324차원)와 8×8 축소 밝기(64차원)를 뽑아 클래스별 선형 점수(w·x+b)로 고른다.
+곱셈·덧셈만 쓰고 모델이 78KB라 ESP32-CAM에서도 부담이 없다. 특징 계산은 C(`core/src/lpr_hog.c`) 하나로
+학습과 추론에 같이 쓴다. 학습은 scikit-learn LinearSVC로 약 1분.
+
+| 방식 | 합성 300장 | 실사진 55장 | 모델 크기 |
+|---|---|---|---|
+| A 분할+CNN | 82.7% | 29.1% | 100KB대 |
+| B LPRNet | 96.7% | 60.0% | 289KB (int8) |
+| C 분할+HOG+SVM | 81.0% | 27.3% | 78KB |
+
+A와 C의 정확도는 거의 같다. 둘 다 글자 분할 단계에서 주로 틀리기 때문이다.
+
 ### NN 번호판 검출기 (PC 전용, 선택)
 
 공개 모델 [kr-plate-detector](https://huggingface.co/miraclenote78/kr-plate-detector)
@@ -66,11 +81,18 @@ ESP32에는 무거워(약 2,200만 바이트) PC 비교용으로만 쓴다.
 
 필요: Visual Studio 2022 (".NET 데스크톱 개발" + "C++를 사용한 데스크톱 개발" 워크로드), .NET 8 SDK
 
-```bat
-build_native.bat            :: core\build\Release\lprcore.dll 생성
+PowerShell (저장소 폴더에서):
+
+```powershell
+git pull
+.\build_native.bat                      # core\build\Release\lprcore.dll 생성
 dotnet build LprStudy.sln -c Release
-app\LprApp\bin\Release\net8.0-windows\LprApp.exe
+.\app\LprApp\bin\Release\net8.0-windows\LprApp.exe
 ```
+
+> **코드를 새로 받을 때마다 `.\build_native.bat`을 먼저 실행하세요.** C 코어(lprcore.dll)는 dotnet build로 다시
+> 빌드되지 않습니다. 예전 dll이 남아 있으면 앱이 "lprcore 네이티브 라이브러리 버전이 다릅니다" 오류를 띄웁니다.
+> PowerShell에서는 앞에 `.\`를 붙여야 실행됩니다 (명령 프롬프트 cmd에서는 `build_native.bat`).
 
 - 앱에서 **입력**을 `JPEG 폴더` 또는 `PC 카메라`로 고르고 **시작**
 - 파일명에 번호가 있으면(예: `0001_123가4567.jpg`) 정답과 자동 비교
@@ -91,6 +113,9 @@ python evaluate.py --images ../dataset/synth_test --model ../models/char_cnn.onn
 python build_seq_dataset.py --scenes 25000 --out ../dataset/seq.npz
 python train_lprnet.py --data ../dataset/seq.npz --epochs 25
 python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx
+# 방식 C (HOG+SVM, 딥러닝 없음)
+python train_hog_svm.py --data ../dataset/chars.npz
+python evaluate.py --images ../dataset/synth_test --model ../models/char_hog_svm.bin
 # NN 검출기와 비교
 python evaluate.py --images ../dataset/synth_test --model ../models/lprnet.onnx \
     --detector ../models/plate_kr_rtmdet_v4_dyn.onnx --det-size 640x480

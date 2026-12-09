@@ -4,3 +4,4 @@ pillow
 tensorflow-cpu>=2.16
 tf2onnx
 onnxruntime
+scikit-learn  # 방식 C 학습 (BSD)
